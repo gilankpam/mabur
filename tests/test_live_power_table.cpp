@@ -275,6 +275,59 @@ TEST(a_refused_write_is_reported_and_not_retried) {
   CHECK(r.dev.calls.empty());
 }
 
+TEST(a_refused_switch_to_none_still_leaves_the_plan_marked_on_the_chip) {
+  // RADIO_PWR_MODE none refused by the device: the chip keeps 144's plan
+  // and the hook puts the offset plans back, so a hop to an unmeasured
+  // channel must still write the chip's own table.
+  Rig r;
+  const ChannelPlans p = two_channels();
+  REQUIRE(r.t.replace(p, 20, true, false));
+  r.dev.refuse_diffs = true;
+  bool refused = true;
+  CHECK(!r.t.replace_unless_cal(ChannelPlans{}, 20, &refused));
+  CHECK(!refused);
+  r.dev.refuse_diffs = false;
+  r.t.set_plans(p);
+  r.dev.clear();
+  r.retune(64);
+  CHECK((r.dev.calls == Calls{"diffs efuse"}));
+  r.dev.clear();
+  r.retune(112);
+  CHECK((r.dev.calls == Calls{diffs_of(p, 20, 112)}));
+}
+
+TEST(a_refused_switch_to_offset_leaves_the_chip_on_its_own_table) {
+  // RADIO_PWR_MODE offset refused by the device: the chip never left its
+  // own table and the hook puts "none"'s empty plans back, so a hop writes
+  // nothing.
+  Rig r;
+  REQUIRE(r.t.replace(ChannelPlans{}, 20, false, false));
+  r.dev.refuse_diffs = true;
+  bool refused = true;
+  CHECK(!r.t.replace_unless_cal(two_channels(), 20, &refused, true));
+  CHECK(!refused);
+  r.dev.refuse_diffs = false;
+  r.t.set_plans(ChannelPlans{});
+  r.dev.clear();
+  r.retune(112);
+  r.t.follow(40);
+  CHECK(r.dev.calls.empty());
+}
+
+TEST(a_live_switch_to_offset_zeroes_the_offset_beside_the_plan) {
+  Rig r;
+  REQUIRE(r.t.replace(ChannelPlans{}, 20, false, false));
+  r.dev.clear();
+  bool refused = true;
+  CHECK(r.t.replace_unless_cal(both(), 20, &refused, /*zero_offset=*/true));
+  CHECK((r.dev.calls == Calls{"gate", diffs_of(both(), 20), "offset 0"}));
+  CHECK(!r.dev.ungated_call);
+  // A margin reprogram leaves the offset alone.
+  r.dev.clear();
+  CHECK(r.t.replace_unless_cal(only20(), 20, &refused));
+  CHECK((r.dev.calls == Calls{"gate", diffs_of(only20(), 20)}));
+}
+
 TEST(the_production_ampdu_write_is_refused_under_calibration) {
   Rig r;
   int written = 0;

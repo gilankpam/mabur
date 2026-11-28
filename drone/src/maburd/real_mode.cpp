@@ -193,6 +193,9 @@ ConfigApplyHooks RealMode::make_apply_hooks() {
     bool refused_cal = false;
     if (!power_table.replace_unless_cal(plans_for(c.radio, c.radio.wall_margin_db),
                                         op ? op->ladder[1].bw : c.radio.width, &refused_cal)) {
+      // The table took the new margin's plans although the chip refused
+      // them: the margin still in effect gets its own back.
+      if (!refused_cal) power_table.set_plans(plans_for(c.radio, live_wall_margin.load()));
       *err = refused_cal ? "calibration in progress" : "SetTxPowerRateDiffs failed";
       return false;
     }
@@ -206,13 +209,20 @@ ConfigApplyHooks RealMode::make_apply_hooks() {
       return false;
     }
     // Stored first so plans_for builds the new mode's plans; no plans
-    // ("none") puts the chip back on its own table at once.
-    const bool was = live_power_offset.exchange(c.radio.power_mode == "offset");
+    // ("none") puts the chip back on its own table at once. A switch to
+    // "offset" zeroes the global offset beside the plan, as bring-up does,
+    // so an offset left in the chip does not ride on top of the walls.
+    const bool offset = c.radio.power_mode == "offset";
+    const bool was = live_power_offset.exchange(offset);
     const auto op = shared_op.load();
     bool refused_cal = false;
     if (!power_table.replace_unless_cal(plans_for(c.radio, live_wall_margin.load()),
-                                        op ? op->ladder[1].bw : c.radio.width, &refused_cal)) {
+                                        op ? op->ladder[1].bw : c.radio.width, &refused_cal,
+                                        /*zero_offset=*/offset)) {
       live_power_offset.store(was);
+      // The table took the refused mode's plans: the mode still in effect
+      // gets its own back, for the next hop or width change to program.
+      if (!refused_cal) power_table.set_plans(plans_for(c.radio, live_wall_margin.load()));
       *err = refused_cal ? "calibration in progress" : "SetTxPowerRateDiffs failed";
       return false;
     }

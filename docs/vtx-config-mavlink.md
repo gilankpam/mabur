@@ -131,8 +131,9 @@ column below:
   off, `docs/calibration.md` "Walls from a curve"), so it needs no
   re-measure. `RADIO_PWR_MODE` (`none` or `offset`, the loader refuses
   anything else) rebuilds every plan under the new mode and programs the
-  live one at once: `offset` flies the measured walls, `none` puts the
-  chip back on its own table. It is refused "calibration in progress"
+  live one at once: `offset` flies the measured walls (and zeroes the
+  global TX offset beside them), `none` puts the chip back on its own
+  table; a write the chip refuses leaves the previous mode in effect. It is refused "calibration in progress"
   while a run owns the table and "radio not up" before bring-up.
 - **Rebuild** (`VENC_MODE`, `VENC_SLICES`, `REC_ENABLE`,
   `REC_BITRATE`, `REC_FPS`, `REC_SIZE`, `VENC_MIRROR`, `VENC_FLIP`): the
