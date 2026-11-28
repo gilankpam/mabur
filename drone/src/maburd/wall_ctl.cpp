@@ -90,7 +90,7 @@ DeviceWallCtl::DeviceWallCtl(RealMode& m) : m_(m) {
   sess_.gate_waiting = &m.retune_waiting;
 }
 
-cal::AckResult DeviceWallCtl::check(uint8_t channel, uint8_t bw) {
+cal::AckResult DeviceWallCtl::check(uint8_t channel, uint8_t bw, bool if_missing) {
   if (channel == 0) channel = m_.power_table.channel();  // 0 = the link's channel
   if (!m_.rtl_device->CrossPathSupported()) return cal::AckResult::Unsupported;
   // The cross-path capture is validated at 5 GHz only.
@@ -98,6 +98,12 @@ cal::AckResult DeviceWallCtl::check(uint8_t channel, uint8_t bw) {
     return cal::AckResult::BadChannel;
   if (bw != 20 && bw != 40) return cal::AckResult::BadWidth;
   if (bw == 40 && m_.cfg.radio.width == 20) return cal::AckResult::BadWidth;
+  // Held is decided last, on the resolved channel, so a request the drone
+  // would refuse is still refused.
+  if (if_missing) {
+    std::lock_guard<std::mutex> lk(m_.wall_cache_mu);
+    if (wall_cache_holds(m_.wall_cache, channel, bw)) return cal::AckResult::Held;
+  }
   return cal::AckResult::Accepted;
 }
 

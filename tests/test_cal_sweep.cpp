@@ -51,8 +51,8 @@ struct FakeWall : CalSweep::WallCtl {
   int finish_after = 2;
   int steps = 0;
   uint8_t ch = 0, width = 0;
-  cal::AckResult check(uint8_t channel, uint8_t bw) override {
-    calls.push_back("check " + std::to_string(channel) + " " + std::to_string(bw));
+  cal::AckResult check(uint8_t channel, uint8_t bw, bool if_missing) override {
+    calls.push_back("check " + std::to_string(channel) + " " + std::to_string(bw) + " " + (if_missing ? "1" : "0"));
     return check_result;
   }
   void start(uint8_t channel, uint8_t bw, uint64_t) override {
@@ -545,7 +545,38 @@ TEST(a_wall_sweep_hands_channel_0_to_the_wall_ctl) {
   r.cmd(wall_cmd(7, 0, 0, 20), 1000);
   CHECK(r.sw.take_ack()->result == cal::AckResult::Accepted);
   r.pump(1200);
-  CHECK(r.wall.calls == (std::vector<std::string>{"check 0 20", "start 0 20"}));
+  CHECK(r.wall.calls == (std::vector<std::string>{"check 0 20 0", "start 0 20"}));
+}
+
+// Fails if on_cmd passes a literal false: "check 64 40 1" never appears.
+TEST(an_if_missing_wall_command_hands_the_flag_to_the_check) {
+  Rig r;
+  auto c = wall_cmd(1, 0, 64, 40);
+  c.if_missing = true;
+  r.cmd(c, 1000);
+  CHECK(r.wall.calls.at(0) == "check 64 40 1");
+  r.cmd(wall_cmd(1, 1, 64, 40), 1001);
+  CHECK(r.wall.calls.at(1) == "check 64 40 0");
+}
+
+// Fails if Held were treated as Accepted (a start is logged) or left session state behind
+// (the next entry of the run is not accepted).
+TEST(a_held_wall_sweep_is_acked_held_and_starts_nothing) {
+  Rig r;
+  r.wall.check_result = cal::AckResult::Held;
+  auto c = wall_cmd(1, 0, 64, 40);
+  c.if_missing = true;
+  r.cmd(c, 1000);
+  CHECK(r.sw.take_ack()->result == cal::AckResult::Held);
+  r.pump(1300);
+  CHECK(r.wall.count("start") == 0);
+  r.wall.check_result = cal::AckResult::Accepted;
+  c = wall_cmd(1, 1, 112, 40);
+  c.if_missing = true;
+  r.cmd(c, 1400);
+  CHECK(r.sw.take_ack()->result == cal::AckResult::Accepted);
+  r.pump(1700);
+  CHECK(r.wall.count("start 112 40") == 1);
 }
 
 // Revert (pump skipping the 200 ms start delay for Wall): "start" lands at
@@ -556,13 +587,13 @@ TEST(a_wall_sweep_runs_start_steps_finish) {
   r.cmd(wall_cmd(/*nonce*/ 7, /*seq*/ 0, /*ch*/ 112, /*bw*/ 20), 1000);
   CHECK(r.sw.take_ack()->result == cal::AckResult::Accepted);
   r.pump(1100);
-  CHECK(r.wall.calls == std::vector<std::string>{"check 112 20"});  // start delay
+  CHECK(r.wall.calls == std::vector<std::string>{"check 112 20 0"});  // start delay
   r.pump(1200);
-  CHECK(r.wall.calls == (std::vector<std::string>{"check 112 20", "start 112 20"}));
+  CHECK(r.wall.calls == (std::vector<std::string>{"check 112 20 0", "start 112 20"}));
   CHECK(!r.sw.take_done().has_value());
   r.pump(1201);
   r.pump(1202);  // FakeWall: the second step returns false
-  CHECK(r.wall.calls == (std::vector<std::string>{"check 112 20", "start 112 20", "step", "step",
+  CHECK(r.wall.calls == (std::vector<std::string>{"check 112 20 0", "start 112 20", "step", "step",
                                                    "finish"}));
   const auto d = r.sw.take_done();
   REQUIRE(d.has_value());

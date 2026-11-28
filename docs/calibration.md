@@ -188,6 +188,7 @@ store follows a calibration relocate like any hop.
    | `busy` | reserved in the enum, never sent by the drone | — |
    | `unsupported` | a Wall sweep on a chip that cannot self-measure (anything but the 8812EU), or a sweep of a kind the drone does not know (neither wall nor capacity) | skips the sweep with a note (`X` line in `cal.log`) and goes on |
    | `bad_channel` | a Wall channel not in the drone's `radio.channels`, or on 2.4 GHz (the capture is validated at 5 GHz only) | fails the run, `channel not in the drone's set` |
+   | `held` | an `if_missing` Wall sweep whose (channel, width) the drone's wall cache already holds; not a refusal: nothing was started, no report follows | — |
    | `bad_width` | a 40 MHz Wall sweep on a drone with `radio.width = 20` | fails the run, `width not flown by the drone` |
 
 3. **Silence.** From the ack the GS sends nothing — no RCF, no DISC

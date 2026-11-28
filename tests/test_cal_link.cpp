@@ -106,7 +106,7 @@ struct NullPower : CalSweep::PowerCtl {
   int anchor = 50;
 };
 struct NullWall : CalSweep::WallCtl {
-  cal::AckResult check(uint8_t, uint8_t) override { return cal::AckResult::Accepted; }
+  cal::AckResult check(uint8_t, uint8_t, bool) override { return cal::AckResult::Accepted; }
   void start(uint8_t, uint8_t, uint64_t) override {}
   bool step(uint64_t) override { return true; }
   cal::SweepDone finish() override { return {}; }

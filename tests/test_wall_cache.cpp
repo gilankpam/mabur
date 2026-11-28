@@ -210,3 +210,26 @@ TEST(save_into_missing_dir_fails_cleanly) {  // fails if save ignores the open f
   CHECK(access((t.d + "/nodir").c_str(), F_OK) != 0);
 }
 MTEST_MAIN
+
+// Rising from -30 dB to -8 dB at the top: passes check_curve.
+static WallCurve ok_curve() {
+  WallCurve c;
+  c.anchor = 39;
+  for (int k = 0; k < kWallPoints; ++k) c.evm_db[k] = -30.0f + k * 22.0f / (kWallPoints - 1);
+  return c;
+}
+
+// Fails if the helper only tests entries.count(): the saturated-never entry reads as held.
+TEST(holds_only_a_curve_that_passes_its_checks) {
+  WallCache c;
+  c.entries[{64, 40}] = ok_curve();
+  CHECK(check_curve(ok_curve()) == cal::WallResult::Ok);
+  WallCurve low = ok_curve();
+  low.evm_db.back() = -20.0f;  // last point below -11 dB: NotSaturated
+  CHECK(check_curve(low) != cal::WallResult::Ok);
+  c.entries[{112, 40}] = low;
+  CHECK(wall_cache_holds(c, 64, 40));
+  CHECK(!wall_cache_holds(c, 64, 20));   // the other width is not held
+  CHECK(!wall_cache_holds(c, 40, 40));   // no entry
+  CHECK(!wall_cache_holds(c, 112, 40));  // an entry that is never flown is missing
+}
