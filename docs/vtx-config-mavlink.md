@@ -1,7 +1,7 @@
 # VTX config over MAVLink
 
-The drone's MAVLink component (`docs/mavlink.md`) serves fourteen parameters
-over sixteen keys of `/etc/mabur.toml` (`VENC_MODE` spells three) as
+The drone's MAVLink component (`docs/mavlink.md`) serves fifteen parameters
+over seventeen keys of `/etc/mabur.toml` (`VENC_MODE` spells three) as
 MAVLink extended parameters (`PARAM_EXT_*`): a ground end holding the link
 key can list, read and set them while linked. A set applies to the running
 `maburd` before it is published to the file — a knob takes effect on
@@ -35,7 +35,7 @@ addressed to system 1, component 191; its replies share the component's
 outbound queue and the tunnel's uplink pacing.
 
 - **List.** One `PARAM_EXT_VALUE` per table row, in table order,
-  `param_count` 14 and `param_index` = the row. Values are read by loading
+  `param_count` 15 and `param_index` = the row. Values are read by loading
   the file with the boot loader (`mabur::load_config`) on every request,
   so a list shows a set made a moment ago or an ssh edit. A file that no
   longer loads answers nothing and logs the loader's reason. A list
@@ -117,7 +117,8 @@ column below:
 - **Knob** (`ENC_BITRATE_MAX`, `ENC_AIRTIME`, `LOWPWR_ENABLE`): the new
   value is written to a live atomic `RcAgent` reads on its next tick.
   Nothing stops.
-- **Reprogram** (`RADIO_WALL_MARGN`, `RADIO_LDPC`, `MSP_ENABLE`): a radio
+- **Reprogram** (`RADIO_WALL_MARGN`, `RADIO_LDPC`, `MSP_ENABLE`,
+  `RADIO_PWR_MODE`): a radio
   or peripheral setting changes in place. `RADIO_WALL_MARGN` rebuilds
   every (channel, width) TX-power plan and writes the live one under the
   retune gate (`docs/calibration.md` "The power table follows channel and
@@ -128,7 +129,11 @@ column below:
   stops the MSP thread. A `RADIO_LDPC` set re-derives every channel's
   wall plan from the stored curves (the thresholds shift 4 dB with LDPC
   off, `docs/calibration.md` "Walls from a curve"), so it needs no
-  re-measure.
+  re-measure. `RADIO_PWR_MODE` (`none` or `offset`, the loader refuses
+  anything else) rebuilds every plan under the new mode and programs the
+  live one at once: `offset` flies the measured walls, `none` puts the
+  chip back on its own table. It is refused "calibration in progress"
+  while a run owns the table and "radio not up" before bring-up.
 - **Rebuild** (`VENC_MODE`, `VENC_SLICES`, `REC_ENABLE`,
   `REC_BITRATE`, `REC_FPS`, `REC_SIZE`, `VENC_MIRROR`, `VENC_FLIP`): the
   encoder pipeline is rebuilt in-process (`docs/link-adaptation.md`
@@ -207,6 +212,7 @@ quoted string).
 | 11 | `MSP_ENABLE` | `msp.enable` | Bool | reprogram | Flight-controller link for the OSD and arm state |
 | 12 | `VENC_MIRROR` | `venc.mirror` | Bool | rebuild | Flip the picture left-right, for a camera mounted mirrored |
 | 13 | `VENC_FLIP` | `venc.flip` | Bool | rebuild | Flip the picture upside down, for a camera mounted upside down |
+| 14 | `RADIO_PWR_MODE` | `radio.power_mode` | Str | reprogram | TX power: none flies the chip's own table, offset the drone's measured walls |
 
 "apply" comes from each row's `Apply` value in the table itself
 (`cfgparam::apply_name`, `common/include/mabur/config_params.h`) — how the
@@ -355,7 +361,7 @@ one subcommand:
   non-zero exit.
 - `get ID` reads one parameter by id (1 s timeout, 3 retries) and prints
   its `id  type  value` row.
-- `set ID VALUE` looks `ID` up in its own copy of the 14-row table (ids
+- `set ID VALUE` looks `ID` up in its own copy of the 15-row table (ids
   and types mirrored from `common/include/mabur/config_params.h`) to
   encode `VALUE` for the wire and sends the set (2 s timeout, 3 retries).
   A set the drone applies (a real change past a loader check) answers

@@ -58,6 +58,8 @@ inline constexpr Row kTable[] = {
      "Flip the picture left-right, for a camera mounted mirrored"},  // the sensor's orientation is set as the pipeline starts
     {"VENC_FLIP", "venc", "flip", Type::Bool, Apply::Rebuild,
      "Flip the picture upside down, for a camera mounted upside down"},
+    {"RADIO_PWR_MODE", "radio", "power_mode", Type::Str, Apply::Reprogram,
+     "TX power: none flies the chip's own table, offset the drone's measured walls"},  // the TX-power plans are rebuilt in place
 };
 inline constexpr size_t kCount = sizeof(kTable) / sizeof(kTable[0]);
 inline constexpr int kMaxIdLen = 16;

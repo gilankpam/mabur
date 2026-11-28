@@ -61,6 +61,7 @@ TEST(reads_every_row_of_the_default_bundle) {
   CHECK(rd(c, 6).b == true);            // record.enable
   CHECK(rd(c, 7).i == 40000 && rd(c, 8).i == 60 && rd(c, 9).s == "1920x1080");
   CHECK(rd(c, 10).b == false && rd(c, 11).b == true);
+  CHECK(rd(c, 14).type == Type::Str && rd(c, 14).s == "none");  // radio.power_mode
 }
 
 TEST(rec_size_falls_back_to_venc_mode_size_when_record_size_is_zero) {
@@ -80,7 +81,7 @@ TEST(acc_venc_mode_spells_the_readout) {
 TEST(read_rejects_idx_out_of_range) {
   Config c = load_config(bundle_path());
   Value v;
-  CHECK(!read(c, 14, &v));                    // cfgparam::kCount == 14
+  CHECK(!read(c, 15, &v));                    // cfgparam::kCount == 15
   CHECK(!read(c, static_cast<size_t>(-1), &v));
 }
 

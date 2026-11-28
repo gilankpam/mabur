@@ -148,8 +148,10 @@ ControlRadiotap RealMode::make_control_radiotap() {
 }
 
 ChannelPlans RealMode::plans_for(const RadioCfg& r, double margin_db) {
+  RadioCfg live = r;
+  live.power_mode = live_power_offset.load() ? "offset" : "none";
   std::lock_guard<std::mutex> l(wall_cache_mu);
-  return make_channel_plans(wall_cache, r, margin_db, live_ldpc.load(std::memory_order_acquire));
+  return make_channel_plans(wall_cache, live, margin_db, live_ldpc.load(std::memory_order_acquire));
 }
 
 #ifdef MABUR_HAVE_VENC
@@ -195,6 +197,25 @@ ConfigApplyHooks RealMode::make_apply_hooks() {
       return false;
     }
     live_wall_margin.store(c.radio.wall_margin_db);
+    return true;
+  };
+  apply_hooks.power_mode = [this](const Config& c, std::string* err) {
+    if (cal_active.load()) { *err = "calibration in progress"; return false; }
+    if (!rtl_device || !device_ready.load(std::memory_order_acquire)) {
+      *err = "radio not up";
+      return false;
+    }
+    // Stored first so plans_for builds the new mode's plans; no plans
+    // ("none") puts the chip back on its own table at once.
+    const bool was = live_power_offset.exchange(c.radio.power_mode == "offset");
+    const auto op = shared_op.load();
+    bool refused_cal = false;
+    if (!power_table.replace_unless_cal(plans_for(c.radio, live_wall_margin.load()),
+                                        op ? op->ladder[1].bw : c.radio.width, &refused_cal)) {
+      live_power_offset.store(was);
+      *err = refused_cal ? "calibration in progress" : "SetTxPowerRateDiffs failed";
+      return false;
+    }
     return true;
   };
   apply_hooks.ldpc = [this](bool ldpc) {

@@ -1,5 +1,5 @@
 // MavComponent: the drone's MAVLink extended-parameter component over the
-// thirteen cfgparam::kTable keys, against a real copy of the bundle config
+// cfgparam::kTable keys, against a real copy of the bundle config
 // and the real loader.
 #include <array>
 #include <chrono>
@@ -364,7 +364,7 @@ TEST(read_by_index_and_by_id) {
 
   feed(c, read_msg("NOPE", -1));
   CHECK(drain(c).empty());
-  feed(c, read_msg("", 14));   // one past the table
+  feed(c, read_msg("", 15));   // one past the table
   CHECK(drain(c).empty());
   feed(c, read_msg("", 32767));
   CHECK(drain(c).empty());
@@ -584,6 +584,7 @@ TEST(every_row_sets_reads_back_and_restores) {
       {"MSP_ENABLE", Value{Type::Bool, false}},
       {"VENC_MIRROR", Value{Type::Bool, true}},
       {"VENC_FLIP", Value{Type::Bool, true}},
+      {"RADIO_PWR_MODE", Value{Type::Str, false, 0, 0, "offset"}},
   };
   static_assert(sizeof(cases) / sizeof(cases[0]) == cfgparam::kCount, "one case per row");
   ScratchBundle b;
@@ -1217,6 +1218,24 @@ TEST(start_ok_sets_exit_requested) {
   CHECK(st->state == ota::State::kTrial);
   CHECK(c.exit_requested());
   CHECK(c.stats().drop_not_for_us == 0);
+}
+
+TEST(a_power_mode_other_than_none_or_offset_is_refused) {
+  ScratchBundle b;
+  const std::string before = slurp(b.path());
+  auto c = make(b.path());
+  auto r = do_set(c, set_str("RADIO_PWR_MODE", "walls"));
+  CHECK(r.ack.param_result == PARAM_ACK_FAILED);
+  CHECK(std::string(r.ack.param_value) == "none");  // the value still on record
+  REQUIRE(r.rest.size() == 1);
+  CHECK(statustext_of(r.rest[0]).rfind("radio.power_mode", 0) == 0);
+  CHECK(fake.submits.empty());
+  CHECK(slurp(b.path()) == before);
+
+  r = do_set(c, set_str("RADIO_PWR_MODE", "offset"));
+  CHECK(r.ack.param_result == PARAM_ACK_IN_PROGRESS);
+  REQUIRE(fake.submits.size() == 1);
+  CHECK(fake.submits[0].row == 14 && fake.submits[0].value.s == "offset");
 }
 
 MTEST_MAIN

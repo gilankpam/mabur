@@ -27,9 +27,10 @@ namespace mabur {
 // mabur's power policy: bring-up programs the start channel and width's
 // plan with the global offset zeroed beside it, and the live table
 // (LivePowerTable) swaps plans when a rung crosses to the other width and
-// on every retune. A RADIO_WALL_MARGN or RADIO_LDPC set rebuilds every plan
-// and writes the live one. A wall measurement only records the new plans:
-// the run's end programs the link's. Nothing else moves power.
+// on every retune. A RADIO_WALL_MARGN, RADIO_LDPC or RADIO_PWR_MODE set
+// rebuilds every plan and writes the live one. A wall measurement only
+// records the new plans: the run's end programs the link's. Nothing else
+// moves power.
 struct PowerPlan {
   int8_t cck;
   int8_t legacy;

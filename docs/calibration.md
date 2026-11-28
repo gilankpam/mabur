@@ -13,7 +13,8 @@ Two per-unit hardware facts of the vtx are measured, by different means:
   and the drone writes it into `/etc/mabur.toml`.
 
 The walls are flown only under `radio.power_mode = "offset"`, which the
-operator sets; nothing switches it. A power sweep per (channel, width) is
+operator sets, by hand in the file or through the `RADIO_PWR_MODE`
+parameter (applied without a restart); nothing switches it. A power sweep per (channel, width) is
 a handful of captures, logged by each sweep (`time_ms`, `captures`,
 below); the 30 s deadline (`cal::kWallDeadlineMs`, shared by both ends)
 bounds it. A capacity sweep takes about
@@ -653,8 +654,10 @@ order.
 
 - `"none"` (the default): the chip's own table is flown; measurements are
   stored but never programmed.
-- `"offset"`: the drone flies the measured walls. **The operator sets it;
-  nothing switches it automatically**, not a measurement and not a
+- `"offset"`: the drone flies the measured walls. **The operator sets it**,
+  by hand in the file or through `RADIO_PWR_MODE`
+  (`docs/vtx-config-mavlink.md`), which applies without a restart;
+  **nothing switches it automatically**, not a measurement and not a
   `maburcal` run. `"offset"` with an empty cache is legal and flies the
   chip's own table until something is measured.
 
@@ -678,8 +681,10 @@ power table ch <ch> <bw> MHz: chip's own table (no plan)`; ` for calibration` is
 appended for a table a capacity sweep programs. Control frames are 20 MHz
 MCS0 whatever the rung and ride the legacy diff in every plan.
 
-A `RADIO_WALL_MARGN` or `RADIO_LDPC` set re-derives every plan and writes
-the live one (refused "calibration in progress" during a run). A measurement
+A `RADIO_WALL_MARGN`, `RADIO_LDPC` or `RADIO_PWR_MODE` set re-derives every
+plan and writes the live one, refused "calibration in progress" during a
+run; a switch to `"none"` puts the chip's own table back on the link
+channel at once. A measurement
 made during a run rebuilds the plans at once but does not program them
 (calibration owns the table): the run's capacity sweeps and its restore
 do. Only the 8812EU can self-measure; any other drone card answers

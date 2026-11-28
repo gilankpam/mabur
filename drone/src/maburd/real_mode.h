@@ -268,8 +268,8 @@ struct RealMode {
 
   // The TX-power table (live_power_table.h): bring-up programs the start
   // channel and width's plan, the agent thread follows the rung's width and
-  // every retune, RADIO_WALL_MARGN's and RADIO_LDPC's reprogram and
-  // calibration replace the plans.
+  // every retune, RADIO_WALL_MARGN's, RADIO_LDPC's and RADIO_PWR_MODE's
+  // reprogram and calibration replace the plans.
   RadioPowerTableDevice power_dev;
   LivePowerTable power_table;
 
@@ -318,9 +318,11 @@ struct RealMode {
 
   // State a MAVLink parameter set changes in the running process, read by
   // the threads that use it: the wall margin (calibration's reprogram and
-  // its post-session restore), and the H.265 slice geometry the hot thread
+  // its post-session restore), radio.power_mode (plans_for, whichever
+  // config its caller holds), and the H.265 slice geometry the hot thread
   // stamps on every frame (re-read when geometry_changed is raised).
   std::atomic<double> live_wall_margin{cfg.radio.wall_margin_db};
+  std::atomic<bool> live_power_offset{cfg.radio.power_mode == "offset"};
   std::atomic<uint16_t> live_ctb_rows{
       venc_cfg_ctb64_rows(static_cast<uint16_t>(cfg.venc.core.height))};
   std::atomic<uint8_t> live_slice_rows{
@@ -346,8 +348,8 @@ struct RealMode {
   // replies, MAV thread) builds its own radiotap from this.
   ControlRadiotap make_control_radiotap();
   // The plans a RadioCfg flies: one per wall cache entry, derived under the
-  // live LDPC flag, none at all under power_mode "none". Takes
-  // wall_cache_mu.
+  // live LDPC flag, none at all under the live power mode "none" (`r`'s own
+  // power_mode is ignored). Takes wall_cache_mu.
   ChannelPlans plans_for(const RadioCfg& r, double margin_db);
 #ifdef MABUR_HAVE_VENC
   // The record channel's configuration from [record]: here at boot, and

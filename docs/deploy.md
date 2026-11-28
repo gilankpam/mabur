@@ -23,7 +23,8 @@ it), swap the binary, start. Then `maburgs` with
 installs all three). The old walls are not carried over: a drone on
 `power_mode = "offset"` flies the chip's own table until each channel and
 width it flies is measured (`maburcal start power20@<ch> …`,
-`docs/calibration.md`), and the operator sets `"offset"` by hand.
+`docs/calibration.md`), and the operator sets `"offset"`, by hand in the
+file or through `RADIO_PWR_MODE` (`docs/vtx-config-mavlink.md`).
 
 **A config error crash-loops the daemon.** A stale, removed or unknown key
 makes the daemon fail to start. A config-load error exits **1** in `maburd`
@@ -366,7 +367,8 @@ and run `maburcal start`: the drone measures its walls itself and stores
 them, and the efficiency tables go into the drone's `/etc/mabur.toml`
 (backing the old file up to `.pre-cal`), from the next `maburd` start; no
 laptop-side step. `power_mode = "offset"` is set by the operator, by hand in
-the config; no run switches it. 
+the config or through `RADIO_PWR_MODE` (applied without a restart); no run
+switches it. 
 ⚠ `"none"` also skips the `SetTxPowerOffsetQdb(0)` beside the plan, so a
 global offset left in the chip by a bench tool survives a `maburd` restart;
 power-cycle if you need a known baseline.
