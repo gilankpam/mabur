@@ -153,10 +153,15 @@ A start the session refuses is retried every tick. A trigger is served
 only in the session it was seen in: when the link drops before the run
 could start (the parameter list still partial, the boot pick still open,
 another run holding it back), the entries it needed count as asked and a
-pending `none` → `offset` edge is dropped, and `maburgs` logs `CAL auto:
-link lost before the run could start; toggle TX power or restart maburgs
-to measure`. A run already going when the link drops ends through the
-session as any run does.
+pending `none` → `offset` edge is dropped. Only a session that video
+flowed in counts: a booting drone's first session, which lapses before its
+encoder runs, and a lapse while a calibration run owns the air (every
+sweep silences the drone) dismiss nothing, so the run still starts once
+the link is back. When something is dismissed from a drone that could
+have triggered (CAP_CALIBRATE, a complete parameter list that matches the
+GS's table), `maburgs` logs `CAL auto: link lost before the run could
+start; toggle TX power or restart maburgs to measure`. A run already going
+when the link drops ends through the session as any run does.
 
 **Default stops it.** `RADIO_PWR_MODE` read as `none` while an automatic
 run is going aborts it (`TX power set to Default`); the entries it did not
