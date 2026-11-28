@@ -14,7 +14,9 @@ Two per-unit hardware facts of the vtx are measured, by different means:
 
 The walls are flown only under `radio.power_mode = "offset"`, which the
 operator sets, by hand in the file or through the `RADIO_PWR_MODE`
-parameter (applied without a restart); nothing switches it. A power sweep per (channel, width) is
+parameter (applied without a restart); nothing switches it. While it
+reads `offset`, `maburgs` asks the drone for the walls its ladder needs
+and the drone does not hold ("The automatic run"). A power sweep per (channel, width) is
 a handful of captures, logged by each sweep (`time_ms`, `captures`,
 below); the 30 s deadline (`cal::kWallDeadlineMs`, shared by both ends)
 bounds it. A capacity sweep takes about
@@ -117,6 +119,51 @@ a separate tenant (`docs/mavlink.md`).
 There is no other way to reach the drone: every calibration message rides
 the MAVLink tunnel inside the authenticated RC link. If the link is down,
 fix that first — calibration cannot bring it up.
+
+## The automatic run
+
+`maburgs` starts a wall-only run by itself (`AutoWalls`,
+[`gs/src/auto_walls.h`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/auto_walls.h))
+when all of these hold: the link is in `SESSION`, the drone advertises
+`CAP_CALIBRATE`, the GS's copy of the drone's parameter table is complete
+(`docs/vtx-config-mavlink.md`), `RADIO_PWR_MODE` reads `offset`, no run or
+channel pick is in progress, and the boot channel pick has closed.
+
+**What it asks.** One power sweep, naming its channel, for every 5 GHz
+channel of the GS's `radio.channels` at every width some `[[link.ladder]]`
+rung has (any MCS), plus the static pin's width while `link.static_mcs`
+pins one; 40 MHz only when the effective width (above) is 40. The
+channel set is the one `maburgs` read at start: a set changed live is not
+followed until `maburgs` restarts. There is no channel pick and the pair
+does not move (each entry is a `power<bw>@<ch>`), and no capacity sweep:
+efficiency stays a `maburcal start` job.
+
+**Held entries are skipped.** Every command of the run asks only if
+missing: the drone answers `held` for a (channel, width) its cache already
+holds, nothing is measured and the run goes on.
+
+**When it runs again.** A (channel, width) is asked once per `maburgs`
+process. A reconnect does not ask again; a width newly needed (a live
+ladder swap, a pin, the effective width reaching 40) does, and so does
+`RADIO_PWR_MODE` going back to `offset` from `none`: the run then names
+every entry again, and the held ones answer `held`.
+A start the session refuses is retried every tick.
+
+**What a failure means.** One entry's refusal or bad result (`disturbed`,
+`unparked`, `unsupported`, a deadline, …) skips that entry and the run goes
+on to the next; a run that ends early (no wall report, an abort, the
+drone's 180 s cap) leaves the entries it did not reach failed with its
+reason. A failed entry is not asked again until the mode goes back to
+`offset` or `maburgs` restarts. It is
+not fatal to the link: an unmeasured (channel, width) flies the chip's own
+table ("The power table follows channel and width"). To measure it later,
+run `maburcal start power<bw>@<ch>`.
+
+The run is a calibration session like any other: it silences the GS for
+each measurement, writes `cal.log` and narrates itself in
+`/tmp/maburgs.log`; the sideport carries it as `link.walls` (mabur-ground's
+[`docs/observability.md`](https://github.com/gilankpam/mabur-ground/blob/master/docs/observability.md)),
+and a `maburcal start` during it is refused as "already running".
 
 ## What a run does
 
