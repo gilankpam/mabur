@@ -24,7 +24,7 @@ TEST(mabur_dialect_packs_and_decodes_cal_sweep) {
   mavlink_msg_mabur_cal_sweep_pack_chan(mabur::mav::kSysId, mabur::mav::kCompId,
       mabur::mav::kChanDroneRx, &msg,
       /*nonce=*/0xA5A5, /*seq=*/0, /*kind=*/3, /*bw=*/40, /*channel=*/112,
-      /*settle_ms=*/5, /*dwell_ms=*/2000, /*mcs_mask=*/0xFF);
+      /*settle_ms=*/5, /*dwell_ms=*/2000, /*mcs_mask=*/0xFF, /*if_missing=*/0);
   const uint16_t n = mavlink_msg_to_send_buffer(buf, &msg);
 
   mavlink_message_t out; mavlink_status_t st{};

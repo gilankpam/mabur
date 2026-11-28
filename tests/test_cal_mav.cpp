@@ -242,3 +242,26 @@ TEST(decode_all_returns_the_cal_packets_in_order) {
 }
 
 MTEST_MAIN
+
+TEST(if_missing_round_trips_and_defaults_off) {
+  SweepCmd c;
+  c.nonce = 7;
+  c.seq = 3;
+  c.kind = Kind::Wall;
+  c.bw = 40;
+  c.channel = 64;
+  c.if_missing = true;
+  const auto on = round_trip(c);
+  CHECK(on.if_missing);
+  CHECK(on.channel == 64);
+  c.if_missing = false;
+  CHECK(!round_trip(c).if_missing);
+}
+
+TEST(a_held_ack_round_trips) {
+  SweepAck a;
+  a.nonce = 7;
+  a.seq = 3;
+  a.result = AckResult::Held;
+  CHECK(round_trip(a).result == AckResult::Held);
+}

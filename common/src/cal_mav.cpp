@@ -27,7 +27,7 @@ std::vector<uint8_t> encode(const CalMsg& m, uint8_t sysid, uint8_t compid, uint
         if constexpr (std::is_same_v<T, SweepCmd>) {
           mavlink_msg_mabur_cal_sweep_pack_chan(
               sysid, compid, chan, &msg, v.nonce, v.seq, static_cast<uint8_t>(v.kind), v.bw,
-              v.channel, v.settle_ms, v.dwell_ms, v.mcs_mask);
+              v.channel, v.settle_ms, v.dwell_ms, v.mcs_mask, v.if_missing ? 1u : 0u);
         } else if constexpr (std::is_same_v<T, SweepAck>) {
           mavlink_msg_mabur_cal_ack_pack_chan(sysid, compid, chan, &msg, v.nonce, v.seq,
                                               static_cast<uint8_t>(v.result), v.start_in_ms,
@@ -72,6 +72,7 @@ std::optional<CalMsg> decode(const mavlink_message_t& msg) {
       c.settle_ms = d.settle_ms;
       c.dwell_ms = d.dwell_ms;
       c.mcs_mask = d.mcs_mask;
+      c.if_missing = d.if_missing != 0;
       return CalMsg{c};
     }
     case MAVLINK_MSG_ID_MABUR_CAL_ACK: {
