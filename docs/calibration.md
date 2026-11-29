@@ -173,7 +173,9 @@ this way.
 `unparked`, `unsupported`, a deadline, …) skips that entry and the run goes
 on to the next; a run that ends early (no wall report, an abort, the
 drone's 180 s cap) leaves the entries it did not reach failed with its
-reason. A failed entry is not asked again until the mode goes back to
+reason. The drone hears nothing while it measures, so a wall it finishes
+after an abort is still stored and flown, and the GS counts it measured
+once its report arrives. A failed entry is not asked again until the mode goes back to
 `offset` or `maburgs` restarts. It is
 not fatal to the link: an unmeasured (channel, width) flies the chip's own
 table ("The power table follows channel and width"). To measure it later,
@@ -1049,7 +1051,9 @@ maburgs: calibration done
 A wall sweep the drone refused as unsupported prints `calibration sweep
 1/4 power20 skipped: the drone cannot measure its walls` in place of
 `done`; one that came back `unparked` prints the same line ending `on this
-channel`. An adopted apply always prints `ok` (the drone sends no note). Then
+channel`; one the drone answered `held` prints `skipped: the drone already
+has this measurement`, and one the automatic run went on past prints
+`failed: <why>` (the refusal or wall result, e.g. `failed: disturbed`). An adopted apply always prints `ok` (the drone sends no note). Then
 `calibration failed: <why>` / `calibration aborted: <why>`, and the
 channel pick's own `maburgs channel: calibration …` lines
 ([`docs/channel-select.md`](https://github.com/gilankpam/mabur-ground/blob/master/docs/channel-select.md)). The start line is printed when the run first
