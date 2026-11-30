@@ -145,7 +145,10 @@ build. mabur owes nothing to old peers, old configs, or old consumers.
   intended forcing function, not a regression. No migration shims. The
   drone's tuning lives in `maburd`'s built-in defaults and its shipped file
   holds only per-drone keys; `maburd --migrate-config` drops keys a binary
-  does not know, when someone runs it (`docs/deploy.md`).
+  does not know, and both drone install paths (`bundle/install.sh` and the
+  over-the-air install) run it with the new binary before swapping it in
+  (`docs/deploy.md`). A config copied or binary started by hand is not
+  migrated.
 - **There is no rollback contract.** An old binary needs its old config
   restored alongside it, always. Prefer rolling forward.
 - **The one exception: the frozen handshake.** The 802.11 framing of

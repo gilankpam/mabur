@@ -117,8 +117,8 @@ class CalSweep {
   // finish(); any path that abandons a started measurement calls cancel().
   struct WallCtl {
     virtual ~WallCtl() = default;
-    // Accepted, or why not. Writes nothing to the device.
-    virtual cal::AckResult check(uint8_t channel, uint8_t bw) = 0;
+    // Accepted, Held (if_missing and the wall cache already has this curve), or why not. Writes nothing to the device.
+    virtual cal::AckResult check(uint8_t channel, uint8_t bw, bool if_missing) = 0;
     // Takes the radio to the channel and width and opens the measurement.
     virtual void start(uint8_t channel, uint8_t bw, uint64_t now_ms) = 0;
     virtual bool step(uint64_t now_ms) = 0;  // false once the measurement has finished

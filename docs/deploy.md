@@ -16,14 +16,16 @@ deploy. The RC wire goldens live in
 `tests/test_rc.cpp`. `RC_VERSION` 20 (the drone measures its own TX walls) is a flag day like
 every other bump, and it also removes the drone's per-width wall-table and
 coding-flag config keys: a config that still has one fails boot, and the
-old binary refuses a config without them. On the drone: stop `maburd`,
-delete those lines from the config (a `maburd --migrate-config` run does
-it), swap the binary, start. Then `maburgs` with
+old binary refuses a config without them. On the drone,
+`bundle/install.sh` and the over-the-air install remove those lines
+themselves (below); by hand: stop `maburd`, run the new binary's
+`maburd --migrate-config`, swap the binary, start. Then `maburgs` with
 [`gs/bundle/maburcal`](https://github.com/gilankpam/mabur-ground/blob/master/gs/bundle/maburcal) and [`tools/maburtop.py`](https://github.com/gilankpam/mabur-ground/blob/master/tools/maburtop.py) ([`gs/bundle/install.sh`](https://github.com/gilankpam/mabur-ground/blob/master/gs/bundle/install.sh)
 installs all three). The old walls are not carried over: a drone on
 `power_mode = "offset"` flies the chip's own table until each channel and
 width it flies is measured (`maburcal start power20@<ch> …`,
-`docs/calibration.md`), and the operator sets `"offset"` by hand.
+`docs/calibration.md`), and the operator sets `"offset"`, by hand in the
+file or through `RADIO_PWR_MODE` (`docs/vtx-config-mavlink.md`).
 
 **A config error crash-loops the daemon.** A stale, removed or unknown key
 makes the daemon fail to start. A config-load error exits **1** in `maburd`
@@ -52,14 +54,24 @@ the shorter path. The generic checklist is "Flag-day checklist" below.
 as the second argument), stop the service, scp the binary and the init
 script, then check the target's config before touching it:
 
-- a `.toml` already present is left alone ("never clobber a tuned one");
+- a `.toml` already present is never replaced by the shipped default. The
+  drone script has the NEW binary migrate it first, as the over-the-air
+  install does (`maburd --migrate-config`, below): keys that binary no
+  longer knows and lines equal to its defaults are removed, each printed as
+  a `migrate: removed …` line, and the previous file is kept as
+  `/etc/mabur.toml.prev`. A config the new binary refuses for any other
+  reason (a bad value, a line it cannot parse) stops the install before
+  anything on flash changes, and the old `maburd` is started again. The
+  binary is copied to `/tmp` for that check and only then over
+  `/usr/bin/maburd`; unlike the over-the-air install, no `maburd.prev` is
+  kept, because the overlay may not hold two binaries;
 - neither a `.toml` nor a legacy `.json`: the shipped default is copied in;
 - only a legacy `.json`: the script prints an error and exits 1 rather
   than seed the repo default over a tuned config (see "JSON to TOML
   cutover").
 
-Then they start the service. Neither migrates an existing config: a key
-change still has to be made by hand. What mabur-ground's `gs/bundle/install.sh` does beyond that (the
+Then they start the service. mabur-ground's `gs/bundle/install.sh` does
+not migrate an existing GS config: a GS key change is still made by hand. What mabur-ground's `gs/bundle/install.sh` does beyond that (the
 board pick, the extra tools, the stop wait, `maburplay`) is in
 mabur-ground's [`docs/deploy.md`](https://github.com/gilankpam/mabur-ground/blob/master/docs/deploy.md).
 
@@ -335,8 +347,9 @@ other line, comments included, is kept as written. Each removal is one
 the result loads; any other loader refusal (a bad value, a line the parser
 rejects) exits 1 with `migrate: <reason>` and writes nothing. `<in>` is
 never written. It opens no radio, MI or USB, so it is safe beside a running
-`maburd`. It is a command you run; `maburd` itself never migrates, so an
-unknown key still fails boot.
+`maburd`. `bundle/install.sh` and the over-the-air install run it; `maburd`
+itself never migrates, so an unknown key in a config nobody migrated still
+fails boot.
 
 **The drone's tuning is built into `maburd`; its file holds only what
 belongs to that drone.** `bundle/mabur.default.toml` sets three keys —
@@ -366,7 +379,8 @@ and run `maburcal start`: the drone measures its walls itself and stores
 them, and the efficiency tables go into the drone's `/etc/mabur.toml`
 (backing the old file up to `.pre-cal`), from the next `maburd` start; no
 laptop-side step. `power_mode = "offset"` is set by the operator, by hand in
-the config; no run switches it. 
+the config or through `RADIO_PWR_MODE` (applied without a restart); no run
+switches it. 
 ⚠ `"none"` also skips the `SetTxPowerOffsetQdb(0)` beside the plan, so a
 global offset left in the chip by a bench tool survives a `maburd` restart;
 power-cycle if you need a known baseline.

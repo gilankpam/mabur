@@ -33,6 +33,7 @@ struct SweepCmd {
   uint16_t settle_ms = 300;  // Capacity
   uint16_t dwell_ms = 2000;  // Capacity
   uint8_t mcs_mask = 0xFF;   // Capacity
+  bool if_missing = false;   // Wall: run only if no measurement is held
 };
 
 // BadChannel: a Wall channel outside radio.channels. BadWidth: a 40 MHz
@@ -43,7 +44,8 @@ enum class AckResult : uint8_t {
   Busy = 2,
   Unsupported = 3,
   BadChannel = 4,
-  BadWidth = 5
+  BadWidth = 5,
+  Held = 6  // Wall sent if_missing, and the drone already holds it
 };
 enum class WallResult : uint8_t { Ok = 0, Unparked = 1, TooFewPoints = 2, FloorTooHigh = 3, NotSaturated = 4, Deadline = 5, DeviceError = 6, Aborted = 7, Disturbed = 8 };
 

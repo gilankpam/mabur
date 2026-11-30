@@ -13,11 +13,12 @@ typedef struct __mavlink_mabur_cal_sweep_t {
  uint8_t bw; /*<  Channel bandwidth (MHz) the sweep flies at.*/
  uint8_t channel; /*<  Wall sweep: the channel to measure; 0 = the link's channel.*/
  uint8_t mcs_mask; /*<  Capacity sweep: bitmask of MCS indices probed.*/
+ uint8_t if_missing; /*<  Wall sweep: nonzero = run only if the drone holds no measurement for this channel and width; otherwise answer HELD.*/
 } mavlink_mabur_cal_sweep_t;
 
-#define MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN 13
+#define MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN 14
 #define MAVLINK_MSG_ID_MABUR_CAL_SWEEP_MIN_LEN 13
-#define MAVLINK_MSG_ID_60000_LEN 13
+#define MAVLINK_MSG_ID_60000_LEN 14
 #define MAVLINK_MSG_ID_60000_MIN_LEN 13
 
 #define MAVLINK_MSG_ID_MABUR_CAL_SWEEP_CRC 78
@@ -29,7 +30,7 @@ typedef struct __mavlink_mabur_cal_sweep_t {
 #define MAVLINK_MESSAGE_INFO_MABUR_CAL_SWEEP { \
     60000, \
     "MABUR_CAL_SWEEP", \
-    8, \
+    9, \
     {  { "nonce", NULL, MAVLINK_TYPE_UINT32_T, 0, 0, offsetof(mavlink_mabur_cal_sweep_t, nonce) }, \
          { "seq", NULL, MAVLINK_TYPE_UINT8_T, 0, 8, offsetof(mavlink_mabur_cal_sweep_t, seq) }, \
          { "kind", NULL, MAVLINK_TYPE_UINT8_T, 0, 9, offsetof(mavlink_mabur_cal_sweep_t, kind) }, \
@@ -38,12 +39,13 @@ typedef struct __mavlink_mabur_cal_sweep_t {
          { "settle_ms", NULL, MAVLINK_TYPE_UINT16_T, 0, 4, offsetof(mavlink_mabur_cal_sweep_t, settle_ms) }, \
          { "dwell_ms", NULL, MAVLINK_TYPE_UINT16_T, 0, 6, offsetof(mavlink_mabur_cal_sweep_t, dwell_ms) }, \
          { "mcs_mask", NULL, MAVLINK_TYPE_UINT8_T, 0, 12, offsetof(mavlink_mabur_cal_sweep_t, mcs_mask) }, \
+         { "if_missing", NULL, MAVLINK_TYPE_UINT8_T, 0, 13, offsetof(mavlink_mabur_cal_sweep_t, if_missing) }, \
          } \
 }
 #else
 #define MAVLINK_MESSAGE_INFO_MABUR_CAL_SWEEP { \
     "MABUR_CAL_SWEEP", \
-    8, \
+    9, \
     {  { "nonce", NULL, MAVLINK_TYPE_UINT32_T, 0, 0, offsetof(mavlink_mabur_cal_sweep_t, nonce) }, \
          { "seq", NULL, MAVLINK_TYPE_UINT8_T, 0, 8, offsetof(mavlink_mabur_cal_sweep_t, seq) }, \
          { "kind", NULL, MAVLINK_TYPE_UINT8_T, 0, 9, offsetof(mavlink_mabur_cal_sweep_t, kind) }, \
@@ -52,6 +54,7 @@ typedef struct __mavlink_mabur_cal_sweep_t {
          { "settle_ms", NULL, MAVLINK_TYPE_UINT16_T, 0, 4, offsetof(mavlink_mabur_cal_sweep_t, settle_ms) }, \
          { "dwell_ms", NULL, MAVLINK_TYPE_UINT16_T, 0, 6, offsetof(mavlink_mabur_cal_sweep_t, dwell_ms) }, \
          { "mcs_mask", NULL, MAVLINK_TYPE_UINT8_T, 0, 12, offsetof(mavlink_mabur_cal_sweep_t, mcs_mask) }, \
+         { "if_missing", NULL, MAVLINK_TYPE_UINT8_T, 0, 13, offsetof(mavlink_mabur_cal_sweep_t, if_missing) }, \
          } \
 }
 #endif
@@ -70,10 +73,11 @@ typedef struct __mavlink_mabur_cal_sweep_t {
  * @param settle_ms  Capacity sweep: settle time before each point, in milliseconds.
  * @param dwell_ms  Capacity sweep: dwell time per point, in milliseconds.
  * @param mcs_mask  Capacity sweep: bitmask of MCS indices probed.
+ * @param if_missing  Wall sweep: nonzero = run only if the drone holds no measurement for this channel and width; otherwise answer HELD.
  * @return length of the message in bytes (excluding serial stream start sign)
  */
 static inline uint16_t mavlink_msg_mabur_cal_sweep_pack(uint8_t system_id, uint8_t component_id, mavlink_message_t* msg,
-                               uint32_t nonce, uint8_t seq, uint8_t kind, uint8_t bw, uint8_t channel, uint16_t settle_ms, uint16_t dwell_ms, uint8_t mcs_mask)
+                               uint32_t nonce, uint8_t seq, uint8_t kind, uint8_t bw, uint8_t channel, uint16_t settle_ms, uint16_t dwell_ms, uint8_t mcs_mask, uint8_t if_missing)
 {
 #if MAVLINK_NEED_BYTE_SWAP || !MAVLINK_ALIGNED_FIELDS
     char buf[MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN];
@@ -85,6 +89,7 @@ static inline uint16_t mavlink_msg_mabur_cal_sweep_pack(uint8_t system_id, uint8
     _mav_put_uint8_t(buf, 10, bw);
     _mav_put_uint8_t(buf, 11, channel);
     _mav_put_uint8_t(buf, 12, mcs_mask);
+    _mav_put_uint8_t(buf, 13, if_missing);
 
         memcpy(_MAV_PAYLOAD_NON_CONST(msg), buf, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN);
 #else
@@ -97,6 +102,7 @@ static inline uint16_t mavlink_msg_mabur_cal_sweep_pack(uint8_t system_id, uint8
     packet.bw = bw;
     packet.channel = channel;
     packet.mcs_mask = mcs_mask;
+    packet.if_missing = if_missing;
 
         memcpy(_MAV_PAYLOAD_NON_CONST(msg), &packet, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN);
 #endif
@@ -120,10 +126,11 @@ static inline uint16_t mavlink_msg_mabur_cal_sweep_pack(uint8_t system_id, uint8
  * @param settle_ms  Capacity sweep: settle time before each point, in milliseconds.
  * @param dwell_ms  Capacity sweep: dwell time per point, in milliseconds.
  * @param mcs_mask  Capacity sweep: bitmask of MCS indices probed.
+ * @param if_missing  Wall sweep: nonzero = run only if the drone holds no measurement for this channel and width; otherwise answer HELD.
  * @return length of the message in bytes (excluding serial stream start sign)
  */
 static inline uint16_t mavlink_msg_mabur_cal_sweep_pack_status(uint8_t system_id, uint8_t component_id, mavlink_status_t *_status, mavlink_message_t* msg,
-                               uint32_t nonce, uint8_t seq, uint8_t kind, uint8_t bw, uint8_t channel, uint16_t settle_ms, uint16_t dwell_ms, uint8_t mcs_mask)
+                               uint32_t nonce, uint8_t seq, uint8_t kind, uint8_t bw, uint8_t channel, uint16_t settle_ms, uint16_t dwell_ms, uint8_t mcs_mask, uint8_t if_missing)
 {
 #if MAVLINK_NEED_BYTE_SWAP || !MAVLINK_ALIGNED_FIELDS
     char buf[MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN];
@@ -135,6 +142,7 @@ static inline uint16_t mavlink_msg_mabur_cal_sweep_pack_status(uint8_t system_id
     _mav_put_uint8_t(buf, 10, bw);
     _mav_put_uint8_t(buf, 11, channel);
     _mav_put_uint8_t(buf, 12, mcs_mask);
+    _mav_put_uint8_t(buf, 13, if_missing);
 
         memcpy(_MAV_PAYLOAD_NON_CONST(msg), buf, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN);
 #else
@@ -147,6 +155,7 @@ static inline uint16_t mavlink_msg_mabur_cal_sweep_pack_status(uint8_t system_id
     packet.bw = bw;
     packet.channel = channel;
     packet.mcs_mask = mcs_mask;
+    packet.if_missing = if_missing;
 
         memcpy(_MAV_PAYLOAD_NON_CONST(msg), &packet, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN);
 #endif
@@ -173,11 +182,12 @@ static inline uint16_t mavlink_msg_mabur_cal_sweep_pack_status(uint8_t system_id
  * @param settle_ms  Capacity sweep: settle time before each point, in milliseconds.
  * @param dwell_ms  Capacity sweep: dwell time per point, in milliseconds.
  * @param mcs_mask  Capacity sweep: bitmask of MCS indices probed.
+ * @param if_missing  Wall sweep: nonzero = run only if the drone holds no measurement for this channel and width; otherwise answer HELD.
  * @return length of the message in bytes (excluding serial stream start sign)
  */
 static inline uint16_t mavlink_msg_mabur_cal_sweep_pack_chan(uint8_t system_id, uint8_t component_id, uint8_t chan,
                                mavlink_message_t* msg,
-                                   uint32_t nonce,uint8_t seq,uint8_t kind,uint8_t bw,uint8_t channel,uint16_t settle_ms,uint16_t dwell_ms,uint8_t mcs_mask)
+                                   uint32_t nonce,uint8_t seq,uint8_t kind,uint8_t bw,uint8_t channel,uint16_t settle_ms,uint16_t dwell_ms,uint8_t mcs_mask,uint8_t if_missing)
 {
 #if MAVLINK_NEED_BYTE_SWAP || !MAVLINK_ALIGNED_FIELDS
     char buf[MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN];
@@ -189,6 +199,7 @@ static inline uint16_t mavlink_msg_mabur_cal_sweep_pack_chan(uint8_t system_id, 
     _mav_put_uint8_t(buf, 10, bw);
     _mav_put_uint8_t(buf, 11, channel);
     _mav_put_uint8_t(buf, 12, mcs_mask);
+    _mav_put_uint8_t(buf, 13, if_missing);
 
         memcpy(_MAV_PAYLOAD_NON_CONST(msg), buf, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN);
 #else
@@ -201,6 +212,7 @@ static inline uint16_t mavlink_msg_mabur_cal_sweep_pack_chan(uint8_t system_id, 
     packet.bw = bw;
     packet.channel = channel;
     packet.mcs_mask = mcs_mask;
+    packet.if_missing = if_missing;
 
         memcpy(_MAV_PAYLOAD_NON_CONST(msg), &packet, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN);
 #endif
@@ -219,7 +231,7 @@ static inline uint16_t mavlink_msg_mabur_cal_sweep_pack_chan(uint8_t system_id, 
  */
 static inline uint16_t mavlink_msg_mabur_cal_sweep_encode(uint8_t system_id, uint8_t component_id, mavlink_message_t* msg, const mavlink_mabur_cal_sweep_t* mabur_cal_sweep)
 {
-    return mavlink_msg_mabur_cal_sweep_pack(system_id, component_id, msg, mabur_cal_sweep->nonce, mabur_cal_sweep->seq, mabur_cal_sweep->kind, mabur_cal_sweep->bw, mabur_cal_sweep->channel, mabur_cal_sweep->settle_ms, mabur_cal_sweep->dwell_ms, mabur_cal_sweep->mcs_mask);
+    return mavlink_msg_mabur_cal_sweep_pack(system_id, component_id, msg, mabur_cal_sweep->nonce, mabur_cal_sweep->seq, mabur_cal_sweep->kind, mabur_cal_sweep->bw, mabur_cal_sweep->channel, mabur_cal_sweep->settle_ms, mabur_cal_sweep->dwell_ms, mabur_cal_sweep->mcs_mask, mabur_cal_sweep->if_missing);
 }
 
 /**
@@ -233,7 +245,7 @@ static inline uint16_t mavlink_msg_mabur_cal_sweep_encode(uint8_t system_id, uin
  */
 static inline uint16_t mavlink_msg_mabur_cal_sweep_encode_chan(uint8_t system_id, uint8_t component_id, uint8_t chan, mavlink_message_t* msg, const mavlink_mabur_cal_sweep_t* mabur_cal_sweep)
 {
-    return mavlink_msg_mabur_cal_sweep_pack_chan(system_id, component_id, chan, msg, mabur_cal_sweep->nonce, mabur_cal_sweep->seq, mabur_cal_sweep->kind, mabur_cal_sweep->bw, mabur_cal_sweep->channel, mabur_cal_sweep->settle_ms, mabur_cal_sweep->dwell_ms, mabur_cal_sweep->mcs_mask);
+    return mavlink_msg_mabur_cal_sweep_pack_chan(system_id, component_id, chan, msg, mabur_cal_sweep->nonce, mabur_cal_sweep->seq, mabur_cal_sweep->kind, mabur_cal_sweep->bw, mabur_cal_sweep->channel, mabur_cal_sweep->settle_ms, mabur_cal_sweep->dwell_ms, mabur_cal_sweep->mcs_mask, mabur_cal_sweep->if_missing);
 }
 
 /**
@@ -247,7 +259,7 @@ static inline uint16_t mavlink_msg_mabur_cal_sweep_encode_chan(uint8_t system_id
  */
 static inline uint16_t mavlink_msg_mabur_cal_sweep_encode_status(uint8_t system_id, uint8_t component_id, mavlink_status_t* _status, mavlink_message_t* msg, const mavlink_mabur_cal_sweep_t* mabur_cal_sweep)
 {
-    return mavlink_msg_mabur_cal_sweep_pack_status(system_id, component_id, _status, msg,  mabur_cal_sweep->nonce, mabur_cal_sweep->seq, mabur_cal_sweep->kind, mabur_cal_sweep->bw, mabur_cal_sweep->channel, mabur_cal_sweep->settle_ms, mabur_cal_sweep->dwell_ms, mabur_cal_sweep->mcs_mask);
+    return mavlink_msg_mabur_cal_sweep_pack_status(system_id, component_id, _status, msg,  mabur_cal_sweep->nonce, mabur_cal_sweep->seq, mabur_cal_sweep->kind, mabur_cal_sweep->bw, mabur_cal_sweep->channel, mabur_cal_sweep->settle_ms, mabur_cal_sweep->dwell_ms, mabur_cal_sweep->mcs_mask, mabur_cal_sweep->if_missing);
 }
 
 /**
@@ -262,10 +274,11 @@ static inline uint16_t mavlink_msg_mabur_cal_sweep_encode_status(uint8_t system_
  * @param settle_ms  Capacity sweep: settle time before each point, in milliseconds.
  * @param dwell_ms  Capacity sweep: dwell time per point, in milliseconds.
  * @param mcs_mask  Capacity sweep: bitmask of MCS indices probed.
+ * @param if_missing  Wall sweep: nonzero = run only if the drone holds no measurement for this channel and width; otherwise answer HELD.
  */
 #ifdef MAVLINK_USE_CONVENIENCE_FUNCTIONS
 
-static inline void mavlink_msg_mabur_cal_sweep_send(mavlink_channel_t chan, uint32_t nonce, uint8_t seq, uint8_t kind, uint8_t bw, uint8_t channel, uint16_t settle_ms, uint16_t dwell_ms, uint8_t mcs_mask)
+static inline void mavlink_msg_mabur_cal_sweep_send(mavlink_channel_t chan, uint32_t nonce, uint8_t seq, uint8_t kind, uint8_t bw, uint8_t channel, uint16_t settle_ms, uint16_t dwell_ms, uint8_t mcs_mask, uint8_t if_missing)
 {
 #if MAVLINK_NEED_BYTE_SWAP || !MAVLINK_ALIGNED_FIELDS
     char buf[MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN];
@@ -277,6 +290,7 @@ static inline void mavlink_msg_mabur_cal_sweep_send(mavlink_channel_t chan, uint
     _mav_put_uint8_t(buf, 10, bw);
     _mav_put_uint8_t(buf, 11, channel);
     _mav_put_uint8_t(buf, 12, mcs_mask);
+    _mav_put_uint8_t(buf, 13, if_missing);
 
     _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_MABUR_CAL_SWEEP, buf, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_MIN_LEN, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_CRC);
 #else
@@ -289,6 +303,7 @@ static inline void mavlink_msg_mabur_cal_sweep_send(mavlink_channel_t chan, uint
     packet.bw = bw;
     packet.channel = channel;
     packet.mcs_mask = mcs_mask;
+    packet.if_missing = if_missing;
 
     _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_MABUR_CAL_SWEEP, (const char *)&packet, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_MIN_LEN, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_CRC);
 #endif
@@ -302,7 +317,7 @@ static inline void mavlink_msg_mabur_cal_sweep_send(mavlink_channel_t chan, uint
 static inline void mavlink_msg_mabur_cal_sweep_send_struct(mavlink_channel_t chan, const mavlink_mabur_cal_sweep_t* mabur_cal_sweep)
 {
 #if MAVLINK_NEED_BYTE_SWAP || !MAVLINK_ALIGNED_FIELDS
-    mavlink_msg_mabur_cal_sweep_send(chan, mabur_cal_sweep->nonce, mabur_cal_sweep->seq, mabur_cal_sweep->kind, mabur_cal_sweep->bw, mabur_cal_sweep->channel, mabur_cal_sweep->settle_ms, mabur_cal_sweep->dwell_ms, mabur_cal_sweep->mcs_mask);
+    mavlink_msg_mabur_cal_sweep_send(chan, mabur_cal_sweep->nonce, mabur_cal_sweep->seq, mabur_cal_sweep->kind, mabur_cal_sweep->bw, mabur_cal_sweep->channel, mabur_cal_sweep->settle_ms, mabur_cal_sweep->dwell_ms, mabur_cal_sweep->mcs_mask, mabur_cal_sweep->if_missing);
 #else
     _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_MABUR_CAL_SWEEP, (const char *)mabur_cal_sweep, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_MIN_LEN, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_CRC);
 #endif
@@ -316,7 +331,7 @@ static inline void mavlink_msg_mabur_cal_sweep_send_struct(mavlink_channel_t cha
   is usually the receive buffer for the channel, and allows a reply to an
   incoming message with minimum stack space usage.
  */
-static inline void mavlink_msg_mabur_cal_sweep_send_buf(mavlink_message_t *msgbuf, mavlink_channel_t chan,  uint32_t nonce, uint8_t seq, uint8_t kind, uint8_t bw, uint8_t channel, uint16_t settle_ms, uint16_t dwell_ms, uint8_t mcs_mask)
+static inline void mavlink_msg_mabur_cal_sweep_send_buf(mavlink_message_t *msgbuf, mavlink_channel_t chan,  uint32_t nonce, uint8_t seq, uint8_t kind, uint8_t bw, uint8_t channel, uint16_t settle_ms, uint16_t dwell_ms, uint8_t mcs_mask, uint8_t if_missing)
 {
 #if MAVLINK_NEED_BYTE_SWAP || !MAVLINK_ALIGNED_FIELDS
     char *buf = (char *)msgbuf;
@@ -328,6 +343,7 @@ static inline void mavlink_msg_mabur_cal_sweep_send_buf(mavlink_message_t *msgbu
     _mav_put_uint8_t(buf, 10, bw);
     _mav_put_uint8_t(buf, 11, channel);
     _mav_put_uint8_t(buf, 12, mcs_mask);
+    _mav_put_uint8_t(buf, 13, if_missing);
 
     _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_MABUR_CAL_SWEEP, buf, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_MIN_LEN, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_CRC);
 #else
@@ -340,6 +356,7 @@ static inline void mavlink_msg_mabur_cal_sweep_send_buf(mavlink_message_t *msgbu
     packet->bw = bw;
     packet->channel = channel;
     packet->mcs_mask = mcs_mask;
+    packet->if_missing = if_missing;
 
     _mav_finalize_message_chan_send(chan, MAVLINK_MSG_ID_MABUR_CAL_SWEEP, (const char *)packet, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_MIN_LEN, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_CRC);
 #endif
@@ -432,6 +449,16 @@ static inline uint8_t mavlink_msg_mabur_cal_sweep_get_mcs_mask(const mavlink_mes
 }
 
 /**
+ * @brief Get field if_missing from mabur_cal_sweep message
+ *
+ * @return  Wall sweep: nonzero = run only if the drone holds no measurement for this channel and width; otherwise answer HELD.
+ */
+static inline uint8_t mavlink_msg_mabur_cal_sweep_get_if_missing(const mavlink_message_t* msg)
+{
+    return _MAV_RETURN_uint8_t(msg,  13);
+}
+
+/**
  * @brief Decode a mabur_cal_sweep message into a struct
  *
  * @param msg The message to decode
@@ -448,6 +475,7 @@ static inline void mavlink_msg_mabur_cal_sweep_decode(const mavlink_message_t* m
     mabur_cal_sweep->bw = mavlink_msg_mabur_cal_sweep_get_bw(msg);
     mabur_cal_sweep->channel = mavlink_msg_mabur_cal_sweep_get_channel(msg);
     mabur_cal_sweep->mcs_mask = mavlink_msg_mabur_cal_sweep_get_mcs_mask(msg);
+    mabur_cal_sweep->if_missing = mavlink_msg_mabur_cal_sweep_get_if_missing(msg);
 #else
         uint8_t len = msg->len < MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN? msg->len : MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN;
         memset(mabur_cal_sweep, 0, MAVLINK_MSG_ID_MABUR_CAL_SWEEP_LEN);

@@ -47,7 +47,7 @@ struct DeviceWallCtl : CalSweep::WallCtl {
   // parameter set made since boot counts).
   std::function<Config()> reload_config;
 
-  cal::AckResult check(uint8_t channel, uint8_t bw) override;
+  cal::AckResult check(uint8_t channel, uint8_t bw, bool if_missing) override;
   void start(uint8_t channel, uint8_t bw, uint64_t now_ms) override;
   bool step(uint64_t now_ms) override;
   cal::SweepDone finish() override;

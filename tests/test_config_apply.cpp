@@ -85,13 +85,15 @@ struct Fake {
   std::vector<bool> restart_ok;  // consumed one per pipeline_restart; true once exhausted
   bool cold_ok = true;
   bool power_ok = true;
+  bool power_mode_ok = true;
   bool cal_active = false;
   bool restart_block = false;
   std::function<void()> on_set_knobs;  // runs inside set_knobs, on the apply thread
 
   // Calls.
   std::vector<std::string> order;
-  std::vector<Config> set_knobs, power_plan, record_configure, pipeline_restart, after_rebuild;
+  std::vector<Config> set_knobs, power_plan, power_mode, record_configure, pipeline_restart,
+      after_rebuild;
   std::vector<bool> ldpc;
   std::vector<std::pair<bool, Config>> msp;
   int recorder_stop = 0, cold = 0, exit = 0;
@@ -118,6 +120,12 @@ struct Fake {
       power_plan.push_back(c);
       if (!power_ok) *err = "walls out of range";
       return power_ok;
+    };
+    h.power_mode = [this](const Config& c, std::string* err) {
+      order.push_back("power_mode");
+      power_mode.push_back(c);
+      if (!power_mode_ok) *err = "calibration in progress";
+      return power_mode_ok;
     };
     h.ldpc = [this](bool on) {
       order.push_back("ldpc");
@@ -195,17 +203,17 @@ ConfigApplyResult apply(ConfigApplier& a, size_t row, const Value& value) {
 }
 
 constexpr size_t kWallMargin = 0, kVencMode = 2, kVencSlices = 3, kBitrateMax = 4, kMsp = 11,
-                 kVencMirror = 12, kVencFlip = 13;
+                 kVencMirror = 12, kVencFlip = 13, kPowerMode = 14;
 
 }  // namespace
 
 TEST(every_row_has_the_path_from_the_table) {
   using P = ConfigApplyPath;
-  const ConfigApplyPath want[14] = {P::Reprogram, P::Reprogram, P::Rebuild, P::Rebuild,
+  const ConfigApplyPath want[15] = {P::Reprogram, P::Reprogram, P::Rebuild, P::Rebuild,
                               P::Knob,      P::Knob,      P::Rebuild, P::Rebuild,
                               P::Rebuild,   P::Rebuild,   P::Knob,    P::Reprogram,
-                              P::Rebuild,   P::Rebuild};
-  REQUIRE(cfgparam::kCount == 14);
+                              P::Rebuild,   P::Rebuild,   P::Reprogram};
+  REQUIRE(cfgparam::kCount == 15);
   for (size_t i = 0; i < cfgparam::kCount; ++i) CHECK(apply_path_for(i) == want[i]);
 }
 
@@ -531,6 +539,28 @@ TEST(shutdown_finishes_the_apply_in_flight_then_refuses_submits) {
   CHECK(why == "shutting down");
   CHECK(g.f.set_knobs.empty());
   g.a.shutdown();
+}
+
+TEST(a_power_mode_set_reprograms_through_its_own_hook) {
+  Rig g;
+  REQUIRE(g.a.live().radio.power_mode == "none");
+  const ConfigApplyResult r = apply(g.a, kPowerMode, Value{Type::Str, false, 0, 0, "offset"});
+  CHECK(r.ok && r.path == ConfigApplyPath::Reprogram);
+  REQUIRE(g.f.power_mode.size() == 1);
+  CHECK(g.f.power_mode[0].radio.power_mode == "offset");
+  CHECK(g.f.power_plan.empty());  // not the wall-margin hook
+  CHECK(slurp(g.path()).find("power_mode = \"offset\"") != npos);
+  CHECK(g.a.live().radio.power_mode == "offset");
+}
+
+TEST(a_refused_power_mode_set_leaves_the_file) {
+  Rig g;
+  g.f.power_mode_ok = false;  // the hook answers "calibration in progress"
+  const ConfigApplyResult r = apply(g.a, kPowerMode, Value{Type::Str, false, 0, 0, "offset"});
+  CHECK(!r.ok && r.reason.find("calibration in progress") != npos);
+  CHECK(slurp(g.path()) == g.original);
+  CHECK(!exists(g.path() + ".pre-param"));
+  CHECK(g.a.live().radio.power_mode == "none");
 }
 
 MTEST_MAIN

@@ -260,6 +260,12 @@ bool ConfigApplier::dispatch(size_t row_idx, const std::string& field, const Con
         *reason = "power plan refused: " + err;
         return false;
       }
+      if (is(row, "radio", "power_mode")) {
+        std::string err;
+        if (hooks_.power_mode(cand, &err)) return true;
+        *reason = "power mode refused: " + err;
+        return false;
+      }
       if (is(row, "radio", "ldpc")) {
         hooks_.ldpc(cand.radio.ldpc);
         return true;

@@ -381,7 +381,7 @@ void tx_writer_loop(RealMode& m) {
         // nothing, so on_cmd() asking it again is harmless.
         const bool starting =
             cal_sweep.starts_sweep(*c) &&
-            (c->kind != cal::Kind::Wall || wall.check(c->channel, c->bw) == cal::AckResult::Accepted);
+            (c->kind != cal::Kind::Wall || wall.check(c->channel, c->bw, c->if_missing) == cal::AckResult::Accepted);
         if (starting) {
           // cal_active up first, under the power table's lock (see
           // LivePowerTable), and the restore owed from here on; then

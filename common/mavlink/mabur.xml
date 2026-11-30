@@ -38,6 +38,9 @@
       <entry value="5" name="MABUR_CAL_ACK_RESULT_BAD_WIDTH">
         <description>A 40 MHz wall sweep on a drone whose radio is tuned to 20 MHz.</description>
       </entry>
+      <entry value="6" name="MABUR_CAL_ACK_RESULT_HELD">
+        <description>A wall sweep sent only-if-missing, and the drone already holds that measurement; nothing will run.</description>
+      </entry>
     </enum>
     <enum name="MABUR_CAL_WALL_RESULT">
       <description>How a wall sweep ended, in MABUR_CAL_SWEEP_DONE.</description>
@@ -90,6 +93,8 @@
       <field type="uint16_t" name="settle_ms">Capacity sweep: settle time before each point, in milliseconds.</field>
       <field type="uint16_t" name="dwell_ms">Capacity sweep: dwell time per point, in milliseconds.</field>
       <field type="uint8_t" name="mcs_mask">Capacity sweep: bitmask of MCS indices probed.</field>
+      <extensions/>
+      <field type="uint8_t" name="if_missing">Wall sweep: nonzero = run only if the drone holds no measurement for this channel and width; otherwise answer HELD.</field>
     </message>
     <message id="60001" name="MABUR_CAL_ACK">
       <description>Drone's reply to MABUR_CAL_SWEEP: accept, refuse, or report when the sweep will start.</description>

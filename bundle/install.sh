@@ -41,7 +41,9 @@ done; true'
 # -O forces the legacy SCP transfer protocol: OpenIPC/BusyBox targets ship no
 # /usr/libexec/sftp-server, so modern scp's default sftp mode fails ("scp:
 # Connection closed"). -O is also accepted by full OpenSSH, so it's safe here.
-scp -O "$BIN" "$HOST:/usr/bin/maburd"
+# The binary lands in tmpfs first: it has to judge the drone's config before
+# anything on flash changes.
+scp -O "$BIN" "$HOST:/tmp/maburd.install"
 
 # Config: seed the default only if NEITHER a tuned .toml NOR a legacy .json
 # exists. A bare "no .toml" check would seed the repo default over an
@@ -50,7 +52,30 @@ scp -O "$BIN" "$HOST:/usr/bin/maburd"
 # report can't catch it either, since it compares against compiled defaults,
 # not the old config) and silently flies on the wrong values. Convert first.
 if ssh "$HOST" '[ -f /etc/mabur.toml ]'; then
-  : # tuned config already present -- never clobber it
+  # A tuned config is kept, but trimmed by the NEW binary the way the
+  # over-the-air install does, since a key the new binary does not know
+  # fails its boot: unknown keys and lines equal to its defaults go, each
+  # printed as a "migrate: removed ..." line, and the rest stays as written.
+  # A config it refuses for any other reason (a bad value, a line it cannot
+  # parse) stops the install with the old binary and config untouched.
+  if ! ssh "$HOST" 'set -e
+      chmod +x /tmp/maburd.install
+      /tmp/maburd.install --migrate-config /etc/mabur.toml /tmp/mabur.toml.install'; then
+    echo "error: the new maburd refuses $HOST:/etc/mabur.toml (see the migrate: line" >&2
+    echo "above); nothing was installed. Fix the config and run install.sh again." >&2
+    ssh "$HOST" 'rm -f /tmp/maburd.install /tmp/mabur.toml.install
+      for s in S00mabur S96mabur; do [ -x /etc/init.d/$s ] && { setsid /etc/init.d/$s start >/dev/null 2>&1 </dev/null & break; }; done; true'
+    exit 1
+  fi
+  # The previous config is kept beside it, as the over-the-air install keeps
+  # it: a rollback to the old binary needs the old config back too.
+  ssh "$HOST" 'set -e
+    if [ "$(md5sum < /tmp/mabur.toml.install)" != "$(md5sum < /etc/mabur.toml)" ]; then
+      cp /etc/mabur.toml /etc/mabur.toml.prev.new && sync && mv /etc/mabur.toml.prev.new /etc/mabur.toml.prev
+      cp /tmp/mabur.toml.install /etc/mabur.toml.new && sync && mv /etc/mabur.toml.new /etc/mabur.toml
+      echo "config migrated; the previous one is /etc/mabur.toml.prev"
+    fi
+    rm -f /tmp/mabur.toml.install'
 elif ssh "$HOST" '[ -f /etc/mabur.json ]'; then
   echo "error: $HOST has /etc/mabur.json but no /etc/mabur.toml -- convert the" >&2
   echo "tuned JSON config to TOML by hand before deploying (docs/deploy.md," >&2
@@ -63,6 +88,7 @@ scp -O bundle/S96mabur "$HOST:/etc/init.d/S00mabur"
 
 ssh "$HOST" '
   set -e
+  cp /tmp/maburd.install /usr/bin/maburd && sync && rm -f /tmp/maburd.install
   rm -f /etc/init.d/S96mabur
   chmod +x /usr/bin/maburd /etc/init.d/S00mabur
   /etc/init.d/S00mabur start

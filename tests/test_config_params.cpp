@@ -4,8 +4,8 @@
 #include <set>
 #include <string>
 using namespace mabur::cfgparam;
-TEST(fourteen_rows_in_spec_order) {
-  REQUIRE(kCount == 14);
+TEST(fifteen_rows_in_spec_order) {
+  REQUIRE(kCount == 15);
   CHECK(!std::strcmp(kTable[0].id, "RADIO_WALL_MARGN") && !std::strcmp(kTable[0].section, "radio") && !std::strcmp(kTable[0].key, "wall_margin_db") && kTable[0].type == Type::Real32);
   CHECK(!std::strcmp(kTable[1].id, "RADIO_LDPC")     && kTable[1].type == Type::Bool);
   CHECK(!std::strcmp(kTable[2].id, "VENC_MODE")      && kTable[2].type == Type::Str);
@@ -70,5 +70,11 @@ TEST(apply_column_matches_the_mavlink_doc) {
   CHECK(kTable[10].apply == Apply::Knob && kTable[11].apply == Apply::Reprogram);
   CHECK(kTable[12].apply == Apply::Rebuild && kTable[13].apply == Apply::Rebuild);      // VENC_MIRROR, VENC_FLIP
   CHECK(!std::strcmp(apply_name(Apply::Rebuild), "rebuild"));
+}
+TEST(power_mode_is_the_last_row_a_reprogram_string) {
+  const Row& r = kTable[14];
+  CHECK(std::string(r.id) == "RADIO_PWR_MODE");
+  CHECK(std::string(r.section) == "radio" && std::string(r.key) == "power_mode");
+  CHECK(r.type == Type::Str && r.apply == Apply::Reprogram);
 }
 MTEST_MAIN

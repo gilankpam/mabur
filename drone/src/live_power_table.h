@@ -3,10 +3,10 @@
 // rate-diff plan (power_tables.h) is live. Shared by every thread that
 // programs it -- bring-up, the agent thread on a rung width change
 // (RealActuator::apply_op) and on a retune (RealActuator::retune_now_), the
-// config-apply thread on a RADIO_WALL_MARGN or RADIO_LDPC set and the TX
-// writer thread for calibration. `mu_` serialises the choice of plan with
-// its device write, so two writers can never leave the chip on one plan's
-// diffs while ch_/bw_ name another. Lock order is always mu_, then the
+// config-apply thread on a RADIO_WALL_MARGN, RADIO_LDPC or RADIO_PWR_MODE
+// set and the TX writer thread for calibration. `mu_` serialises the choice
+// of plan with its device write, so two writers can never leave the chip on
+// one plan's diffs while ch_/bw_ name another. Lock order is always mu_, then the
 // retune gate: every device write runs inside PowerTableDevice::gated (it
 // must not overlap a retune's FastRetune), always inside mu_; a retune
 // takes mu_ first (with_lock) and the gate exclusive inside it, and
@@ -86,11 +86,15 @@ struct LivePowerTable {
   // the plan.
   bool replace(ChannelPlans p, uint8_t bw, bool zero_offset, bool clear_override);
 
-  // RADIO_WALL_MARGN's and RADIO_LDPC's reprogram: replace(), refused under mu_ while
+  // RADIO_WALL_MARGN's, RADIO_LDPC's and RADIO_PWR_MODE's reprogram:
+  // replace(), refused under mu_ while
   // calibration owns the table (*refused_cal set), so a run starting
   // between the caller's own cal_active check and here is never written
-  // over. False on that refusal or when the device refused the plan.
-  bool replace_unless_cal(ChannelPlans p, uint8_t bw, bool* refused_cal);
+  // over. zero_offset as in replace() (a live switch to "offset"). False on
+  // that refusal or when the device refused the plan; on the device's
+  // refusal the table holds `p` all the same, and a caller whose set failed
+  // puts back the plans still in effect with set_plans().
+  bool replace_unless_cal(ChannelPlans p, uint8_t bw, bool* refused_cal, bool zero_offset = false);
 
   // The A-MPDU mode shares this lock: the agent's production write runs
   // only while calibration does not own the radio, checked under mu_
@@ -111,7 +115,9 @@ struct LivePowerTable {
 
   // A calibration run's new plans (a wall measurement stored, an apply):
   // what a following capacity sweep and the run's restore program, not
-  // programmed now -- calibration owns the table.
+  // programmed now -- calibration owns the table. Also a parameter set's
+  // undo after the device refused replace_unless_cal(): the plans still
+  // in effect, for the next follow() or retune to program.
   void set_plans(ChannelPlans p);
 
   // Capacity sweep (TX writer, cal_active): the link channel's `bw` plan,
@@ -133,7 +139,7 @@ struct LivePowerTable {
   std::atomic<uint8_t> ch_{0};    // the link's channel; written under mu_
   uint8_t bw_ = 0;                // the rung width last programmed, 0 = nothing yet
   bool dirty_ = false;            // calibration changed the chip's diffs
-  bool holds_plan_ = false;       // the chip's diffs are a plan, not its own table
+  bool holds_plan_ = false;       // the chip's diffs are a plan, not its own table (moves only on an accepted write)
   std::set<std::pair<uint8_t, uint8_t>> own_logged_;  // (ch, bw) "chip's own table" logged
 };
 

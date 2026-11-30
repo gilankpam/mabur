@@ -41,12 +41,15 @@ bool LivePowerTable::replace(ChannelPlans p, uint8_t bw, bool zero_offset, bool 
   return write_locked(bw, w);
 }
 
-bool LivePowerTable::replace_unless_cal(ChannelPlans p, uint8_t bw, bool* refused_cal) {
+bool LivePowerTable::replace_unless_cal(ChannelPlans p, uint8_t bw, bool* refused_cal,
+                                        bool zero_offset) {
   std::lock_guard<std::mutex> l(mu_);
   *refused_cal = cal_active->load(std::memory_order_relaxed);
   if (*refused_cal) return false;
   plans_ = std::move(p);
-  return write_locked(bw, Write{});
+  Write w;
+  w.zero_offset = zero_offset;
+  return write_locked(bw, w);
 }
 
 void LivePowerTable::set_plans(ChannelPlans p) {
@@ -91,7 +94,9 @@ bool LivePowerTable::write_locked(uint8_t bw, const Write& w, bool gated) {
     else
       calls();
   }
-  if (p || write_own) holds_plan_ = p != nullptr;
+  // A refused write leaves the chip on its previous table, so what it holds
+  // is unchanged: a later hop off a plan still puts the efuse table back.
+  if ((p || write_own) && ok) holds_plan_ = p != nullptr;
   const char* cal = w.for_cal ? " for calibration" : "";
   if (p) {
     std::fprintf(stderr, "maburd radio: power table ch %u %u MHz: measured plan (mcs5 diff %d)%s%s\n",

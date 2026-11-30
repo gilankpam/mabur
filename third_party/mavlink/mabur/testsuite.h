@@ -37,7 +37,7 @@ static void mavlink_test_mabur_cal_sweep(uint8_t system_id, uint8_t component_id
         uint8_t buffer[MAVLINK_MAX_PACKET_LEN];
         uint16_t i;
     mavlink_mabur_cal_sweep_t packet_in = {
-        963497464,17443,17547,29,96,163,230,41
+        963497464,17443,17547,29,96,163,230,41,108
     };
     mavlink_mabur_cal_sweep_t packet1, packet2;
         memset(&packet1, 0, sizeof(packet1));
@@ -49,6 +49,7 @@ static void mavlink_test_mabur_cal_sweep(uint8_t system_id, uint8_t component_id
         packet1.bw = packet_in.bw;
         packet1.channel = packet_in.channel;
         packet1.mcs_mask = packet_in.mcs_mask;
+        packet1.if_missing = packet_in.if_missing;
         
         
 #ifdef MAVLINK_STATUS_FLAG_OUT_MAVLINK1
@@ -63,12 +64,12 @@ static void mavlink_test_mabur_cal_sweep(uint8_t system_id, uint8_t component_id
         MAVLINK_ASSERT(memcmp(&packet1, &packet2, sizeof(packet1)) == 0);
 
         memset(&packet2, 0, sizeof(packet2));
-    mavlink_msg_mabur_cal_sweep_pack(system_id, component_id, &msg , packet1.nonce , packet1.seq , packet1.kind , packet1.bw , packet1.channel , packet1.settle_ms , packet1.dwell_ms , packet1.mcs_mask );
+    mavlink_msg_mabur_cal_sweep_pack(system_id, component_id, &msg , packet1.nonce , packet1.seq , packet1.kind , packet1.bw , packet1.channel , packet1.settle_ms , packet1.dwell_ms , packet1.mcs_mask , packet1.if_missing );
     mavlink_msg_mabur_cal_sweep_decode(&msg, &packet2);
         MAVLINK_ASSERT(memcmp(&packet1, &packet2, sizeof(packet1)) == 0);
 
         memset(&packet2, 0, sizeof(packet2));
-    mavlink_msg_mabur_cal_sweep_pack_chan(system_id, component_id, MAVLINK_COMM_0, &msg , packet1.nonce , packet1.seq , packet1.kind , packet1.bw , packet1.channel , packet1.settle_ms , packet1.dwell_ms , packet1.mcs_mask );
+    mavlink_msg_mabur_cal_sweep_pack_chan(system_id, component_id, MAVLINK_COMM_0, &msg , packet1.nonce , packet1.seq , packet1.kind , packet1.bw , packet1.channel , packet1.settle_ms , packet1.dwell_ms , packet1.mcs_mask , packet1.if_missing );
     mavlink_msg_mabur_cal_sweep_decode(&msg, &packet2);
         MAVLINK_ASSERT(memcmp(&packet1, &packet2, sizeof(packet1)) == 0);
 
@@ -81,7 +82,7 @@ static void mavlink_test_mabur_cal_sweep(uint8_t system_id, uint8_t component_id
         MAVLINK_ASSERT(memcmp(&packet1, &packet2, sizeof(packet1)) == 0);
         
         memset(&packet2, 0, sizeof(packet2));
-    mavlink_msg_mabur_cal_sweep_send(MAVLINK_COMM_1 , packet1.nonce , packet1.seq , packet1.kind , packet1.bw , packet1.channel , packet1.settle_ms , packet1.dwell_ms , packet1.mcs_mask );
+    mavlink_msg_mabur_cal_sweep_send(MAVLINK_COMM_1 , packet1.nonce , packet1.seq , packet1.kind , packet1.bw , packet1.channel , packet1.settle_ms , packet1.dwell_ms , packet1.mcs_mask , packet1.if_missing );
     mavlink_msg_mabur_cal_sweep_decode(last_msg, &packet2);
         MAVLINK_ASSERT(memcmp(&packet1, &packet2, sizeof(packet1)) == 0);
 

@@ -87,7 +87,7 @@ void CalSweep::on_cmd(const cal::SweepCmd& c, uint64_t now_ms, PowerCtl& pwr, Wa
   // A Wall sweep the drone cannot run is refused before anything touches
   // the device or the run: the GS goes on with the rest of its run.
   if (c.kind == cal::Kind::Wall) {
-    const cal::AckResult r = wall.check(c.channel, c.bw);
+    const cal::AckResult r = wall.check(c.channel, c.bw, c.if_missing);
     if (r != cal::AckResult::Accepted) {
       pending_ack_ = cal::SweepAck{c.nonce, c.seq, r, 200, stamp_flags()};
       return;
