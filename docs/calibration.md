@@ -125,11 +125,16 @@ fix that first — calibration cannot bring it up.
 `maburgs` starts a wall-only run by itself (`AutoWalls`,
 [`gs/src/auto_walls.h`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/auto_walls.h))
 when all of these hold: the link is in `SESSION`, the drone advertises
-`CAP_CALIBRATE`, the GS's copy of the drone's parameter table is complete
+`CAP_CALIBRATE`, the drone's `MABUR_IDENT` names a chip that can measure
+its walls (`RTL8822E`, the 8812EU), the GS's copy of the drone's parameter table is complete
 (`docs/vtx-config-mavlink.md`), `RADIO_PWR_MODE` reads `offset`, no run or
 channel pick is in progress, and the boot channel pick has closed. A
 drone whose parameter table does not match the GS's (a table mismatch, or
-an older drone without `RADIO_PWR_MODE`) never triggers a run.
+an older drone without `RADIO_PWR_MODE`) never triggers a run, and neither
+does one whose card cannot measure (the 8812CU reports `RTL8822C`): it flies
+its chip's own table under either mode. Until the IDENT answer arrives the
+run waits; a drone that never answers (`maburgs` gives up after 5 requests)
+is asked anyway and its own `unsupported` refusal is the check.
 
 **What it asks.** One power sweep, naming its channel, for every 5 GHz
 channel of the GS's `radio.channels` at every width some `[[link.ladder]]`
