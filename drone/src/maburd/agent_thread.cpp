@@ -71,6 +71,8 @@ void agent_loop(RealMode& m) {
     ti.failsafe_shed = m.agent.failsafe_shed();
     ti.congestion_shed = m.agent.congestion_shed();
     ti.low_power = m.agent.low_power();
+    ti.arm_known = m.agent.arm_known();
+    ti.armed = m.agent.armed();
     ti.auth_reject = m.agent.take_auth_reject();
     ti.rec_status = m.vtx_rec.status_byte();
     ti.chip_caps = rc::CAP_FRAME_WIRE | rc::CAP_TELEMETRY | rc::CAP_CALIBRATE | rc::CAP_MAVLINK;
@@ -265,8 +267,11 @@ void agent_loop(RealMode& m) {
       // open, and skipping last_telem_ms's update
       // while suppressed means telemetry resumes on the very next tick once
       // a phase ends, not up to 1 s later.
+      // An arm-state change goes out at once rather than up to 1 s later:
+      // the GS's record on arm starts from it.
+      const bool arm_changed = m.agent.take_arm_changed();
       if (!m.cal_sweeping.load(std::memory_order_relaxed) &&
-          now - last_telem_ms >= 1000) {
+          (arm_changed || now - last_telem_ms >= 1000)) {
         last_telem_ms = now;
         send_telem(now);
       }
