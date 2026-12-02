@@ -144,6 +144,23 @@ def short_changes(section):
     return out
 
 
+def changelog_error(section, tag):
+    """Why `tag`'s CHANGELOG.md section must not be released as written, or None.
+
+    A `**Changes**` line with no `- ` line right under it reads as an empty
+    list in the GS menu online; a `## ` heading inside a section ends it
+    early, leaving it empty.
+    """
+    if section == "":
+        return (f"the ## {tag} section in CHANGELOG.md is empty: a `## ` line inside "
+                f"it ends it; use `###` headings inside a section")
+    lines = [l.rstrip("\r") for l in (section or "").split("\n")]
+    if "**Changes**" in lines and not short_changes(section):
+        return (f"the ## {tag} section in CHANGELOG.md has a **Changes** line but no "
+                f"`- ` line right under it (no blank line, `- ` bullets only)")
+    return None
+
+
 def changelog_warning(section, tag):
     """What `tag`'s release would miss from CHANGELOG.md, or None."""
     if section is None:
@@ -226,9 +243,14 @@ def main(argv):
         if err:
             print("error: " + err, file=sys.stderr)
             return 1
+        section = changelog_section(read_changelog(".", a.tag), a.tag)
+        bad = changelog_error(section, a.tag)
+        if bad:
+            print("error: " + bad, file=sys.stderr)
+            return 1
         print(f"{a.tag}: ok (previous {prev or 'none'}; "
               f"{'; '.join(changes) if changes else 'contract unchanged'})")
-        warn = changelog_warning(changelog_section(read_changelog(".", a.tag), a.tag), a.tag)
+        warn = changelog_warning(section, a.tag)
         if warn:
             print("warning: " + warn, file=sys.stderr)
         return 0

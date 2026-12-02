@@ -142,6 +142,17 @@ class ChangelogFile(unittest.TestCase):
         git(repo, "commit", "-q", "--allow-empty", "-m", "c")
         self.assertIsNone(release.read_changelog(repo, "HEAD"))
 
+    def test_error_malformed_block(self):
+        for sec in ("Prose\n\n**Changes**\n\n- a", "**Changes**\n* a"):
+            self.assertIn("**Changes** line but no", release.changelog_error(sec, "v0.4.0"))
+
+    def test_error_empty_section(self):
+        self.assertIn("is empty", release.changelog_error("", "v0.4.0"))
+
+    def test_error_none_for_good_or_missing(self):
+        for sec in (None, "prose only", "**Changes**\n- a"):
+            self.assertIsNone(release.changelog_error(sec, "v0.4.0"))
+
     def test_warning(self):
         self.assertIsNone(release.changelog_warning("**Changes**\n- a", "v0.4.0"))
         self.assertIn("no ## v0.4.0 section", release.changelog_warning(None, "v0.4.0"))

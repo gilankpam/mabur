@@ -89,8 +89,10 @@ If the check fails on GitHub: `git push origin :refs/tags/v0.4.0`, delete
 the local tag, and tag the next minor instead. A published release is
 never re-tagged; a mistake is fixed by the next number.
 
-`check` warns (and still passes) when the tag has no `CHANGELOG.md` section
-or the section has no `**Changes**` block; without a block the GS menu shows
+`check` refuses a section that is empty (a `## ` heading inside it ends it)
+or has a `**Changes**` line without a `- ` line right under it: the online
+menu would show an empty list. It warns (and still passes) when the tag has no
+`CHANGELOG.md` section or the section has no `**Changes**` line at all; without a block the GS menu shows
 no changes for the release.
 
 The release notes are the `CHANGELOG.md` section, a `---` rule, then what
