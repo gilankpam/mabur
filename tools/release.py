@@ -11,6 +11,9 @@ paired drone but leaves no constant behind; the tagger owns that one
   release.py contract <git-ref>          the contract at a commit, as JSON
   release.py check <tag>                 exit 1 if <tag> breaks the rule
   release.py notes --version V --sha S --build-info F --files DIR [--prev-tag T]
+
+notes puts the version's section of CHANGELOG.md, as committed at --sha, above
+the generated part (docs/releases.md).
 """
 import argparse
 import hashlib
@@ -97,8 +100,64 @@ def previous_tag(tag):
     return below[0] if below else None
 
 
-def notes(version, sha, info, cur, prev_tag, changes, files):
-    """The release body, as markdown."""
+def read_changelog(repo, ref):
+    """CHANGELOG.md as committed at `ref`, or None when that commit has none."""
+    r = subprocess.run(["git", "-C", repo, "show", f"{ref}:CHANGELOG.md"],
+                       capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+def changelog_section(text, version):
+    """The body of CHANGELOG.md's `## <version>` section, or None.
+
+    The heading is `## <version>` alone or followed by a space (a date, say);
+    the section ends at the next `## ` line.
+    """
+    if text is None:
+        return None
+    out = None
+    for line in text.splitlines():
+        line = line.rstrip("\r")
+        if out is None:
+            if line == f"## {version}" or line.startswith(f"## {version} "):
+                out = []
+        elif line.startswith("## "):
+            break
+        else:
+            out.append(line)
+    return None if out is None else "\n".join(out).strip("\n")
+
+
+def short_changes(section):
+    """The section's `**Changes**` block as "- text" lines, read the way the GS
+    menu reads a release body: after the `**Changes**` line, up to the first
+    empty line, `- ` lines only."""
+    out, in_block = [], False
+    for line in (section or "").split("\n"):
+        line = line.rstrip("\r")
+        if not in_block:
+            in_block = line == "**Changes**"
+        elif not line:
+            break
+        elif line.startswith("- "):
+            out.append(line)
+    return out
+
+
+def changelog_warning(section, tag):
+    """What `tag`'s release would miss from CHANGELOG.md, or None."""
+    if section is None:
+        return (f"CHANGELOG.md at {tag} has no ## {tag} section; "
+                f"the release has only the generated notes")
+    if not short_changes(section):
+        return (f"the ## {tag} section in CHANGELOG.md has no **Changes** block; "
+                f"the GS menu shows no changes for this drone release")
+    return None
+
+
+def notes(version, sha, info, cur, prev_tag, changes, files, section=None):
+    """The release body, as markdown: the CHANGELOG.md section (if any), then the
+    generated part."""
     caps = " ".join(k.replace("CAP_", "") for k in sorted(cur["caps"], key=cur["caps"].get))
     lines = [f"mabur {version} (commit `{sha[:8]}`)", "",
              f"**Wire contract:** RC_VERSION {cur['rc_version']}, caps {caps}, "
@@ -117,7 +176,8 @@ def notes(version, sha, info, cur, prev_tag, changes, files):
         lines.append(f"- {key.replace('_sha256', '')} sha256 `{info.get(key, 'unknown')}`")
     lines += ["", "| file | md5 |", "|---|---|"]
     lines += [f"| `{name}` | `{md5}` |" for name, md5 in sorted(files.items())]
-    return "\n".join(lines) + "\n"
+    body = "\n".join(lines) + "\n"
+    return f"{section}\n\n---\n\n{body}" if section else body
 
 
 def _read_info(path):
@@ -168,11 +228,15 @@ def main(argv):
             return 1
         print(f"{a.tag}: ok (previous {prev or 'none'}; "
               f"{'; '.join(changes) if changes else 'contract unchanged'})")
+        warn = changelog_warning(changelog_section(read_changelog(".", a.tag), a.tag), a.tag)
+        if warn:
+            print("warning: " + warn, file=sys.stderr)
         return 0
     cur = contract_at(a.sha)
     changes = diff(contract_at(a.prev_tag), cur) if a.prev_tag else []
     sys.stdout.write(notes(a.version, a.sha, _read_info(a.build_info), cur,
-                           a.prev_tag, changes, _md5s(a.files)))
+                           a.prev_tag, changes, _md5s(a.files),
+                           changelog_section(read_changelog(".", a.sha), a.version)))
     return 0
 
 
