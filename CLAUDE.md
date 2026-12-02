@@ -177,6 +177,16 @@ reads the version number to know whether it must update.
 - Before proposing or pushing any `v*` tag, tag locally, run
   `python3 tools/release.py check <tag>`, read the PRs merged since the
   previous tag for config key removals, and state both results.
+- Before tagging, write the version's `## vX.Y.Z` section in `CHANGELOG.md`:
+  full notes for the release page plus a short `**Changes**` block for the
+  GS menu (`- ` bullets, no blank line inside the block, `###` headings
+  only). Draft it from the PRs merged since the previous tag and show it to
+  the operator before committing; commit it to master, then tag that
+  commit. CI reads the file from the tagged commit.
+- `check` must print no changelog warning; state that with its result.
+- A published release's notes may be corrected with `gh release edit`, but
+  the same fix goes into `CHANGELOG.md` on master, and the `**Changes**`
+  block is never changed: GSes have already shown it.
 - Never re-tag or delete a published release; a mistake is fixed by the
   next number.
 - A contract change is tagged here first. mabur-ground's GS release of the
