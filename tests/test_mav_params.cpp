@@ -62,6 +62,7 @@ TEST(reads_every_row_of_the_default_bundle) {
   CHECK(rd(c, 7).i == 40000 && rd(c, 8).i == 60 && rd(c, 9).s == "1920x1080");
   CHECK(rd(c, 10).b == false && rd(c, 11).b == true);
   CHECK(rd(c, 14).type == Type::Str && rd(c, 14).s == "none");  // radio.power_mode
+  CHECK(rd(c, 15).type == Type::Int32 && rd(c, 15).i == 20);   // radio.width
 }
 
 TEST(rec_size_falls_back_to_venc_mode_size_when_record_size_is_zero) {
@@ -81,7 +82,7 @@ TEST(acc_venc_mode_spells_the_readout) {
 TEST(read_rejects_idx_out_of_range) {
   Config c = load_config(bundle_path());
   Value v;
-  CHECK(!read(c, 15, &v));                    // cfgparam::kCount == 15
+  CHECK(!read(c, 16, &v));                    // cfgparam::kCount == 16
   CHECK(!read(c, static_cast<size_t>(-1), &v));
 }
 
@@ -367,6 +368,26 @@ TEST(venc_mode_set_on_minimal_file) {
   const Config c = load_text(text);
   CHECK(c.venc.core.fps == 100 && c.venc.core.width == 1728 && c.venc.core.height == 972);
   CHECK(c.venc.core.binning == true);
+}
+
+TEST(radio_width_set_on_minimal_file) {
+  std::string text = kMinimal, followed, err;
+  const Config cur = load_text(text);
+  REQUIRE(patch_row(&text, cfgparam::kRadioWidthRow, Value{Type::Int32, false, 40}, cur, &followed, &err));
+  CHECK(text.find("width = 40") != std::string::npos);
+  CHECK(load_text(text).radio.width == 40);
+  std::string bad = kMinimal;
+  REQUIRE(patch_row(&bad, cfgparam::kRadioWidthRow, Value{Type::Int32, false, 30}, cur, &followed, &err));
+  bool threw = false;
+  try { (void)load_text(bad); } catch (const std::exception& e) {
+    threw = std::string(e.what()).find("radio.width: must be 20 or 40") != std::string::npos; }
+  CHECK(threw);
+  std::string pair = "[radio]\nchannels = [165]\n[link]\nkey_file = \"/etc/mabur.key\"\n[venc]\nsensor_bin = \"/x.bin\"\n";
+  REQUIRE(patch_row(&pair, cfgparam::kRadioWidthRow, Value{Type::Int32, false, 40}, cur, &followed, &err));
+  threw = false;
+  try { (void)load_text(pair); } catch (const std::exception& e) {
+    threw = std::string(e.what()).find("radio.channels") != std::string::npos; }
+  CHECK(threw);
 }
 
 TEST(record_size_follow_creates_record_table) {

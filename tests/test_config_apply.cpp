@@ -209,11 +209,11 @@ constexpr size_t kWallMargin = 0, kVencMode = 2, kVencSlices = 3, kBitrateMax = 
 
 TEST(every_row_has_the_path_from_the_table) {
   using P = ConfigApplyPath;
-  const ConfigApplyPath want[15] = {P::Reprogram, P::Reprogram, P::Rebuild, P::Rebuild,
+  const ConfigApplyPath want[16] = {P::Reprogram, P::Reprogram, P::Rebuild, P::Rebuild,
                               P::Knob,      P::Knob,      P::Rebuild, P::Rebuild,
                               P::Rebuild,   P::Rebuild,   P::Knob,    P::Reprogram,
-                              P::Rebuild,   P::Rebuild,   P::Reprogram};
-  REQUIRE(cfgparam::kCount == 15);
+                              P::Rebuild,   P::Rebuild,   P::Reprogram, P::Reprogram};
+  REQUIRE(cfgparam::kCount == 16);
   for (size_t i = 0; i < cfgparam::kCount; ++i) CHECK(apply_path_for(i) == want[i]);
 }
 

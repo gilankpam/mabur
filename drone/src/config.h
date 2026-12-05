@@ -17,7 +17,7 @@ namespace mabur {
 struct RadioCfg {
   uint16_t usb_vid = 0x0bda;
   uint16_t usb_pid = 0;  // 0 = scan
-  uint8_t width = 40;
+  uint8_t width = 20;
   // The channel set: the drone parks on the remembered member (else the
   // first) and follows the GS to any member. Must be a superset of the GS's
   // list.
