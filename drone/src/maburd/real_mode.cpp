@@ -236,16 +236,31 @@ ConfigApplyHooks RealMode::make_apply_hooks() {
     }
     const uint8_t from = live_width.load();
     if (from == w) return true;
-    // Narrowing tells the agent first so nothing airs wide into a 20 MHz
-    // chip; widening tells it after the chip is wide.
+    // Narrowing tells the agent first and waits for it to clamp what airs, so
+    // no 40 MHz PPDU goes out on a chip just tuned to 20; widening tells it
+    // after the chip is wide.
     if (w < from) {
       live_width.store(w, std::memory_order_release);
       agent.note_width_changed(w);
+      const auto clamped = [&] {
+        const auto op = shared_op.load();
+        return !op || (op->ladder[0].bw <= w && op->ladder[1].bw <= w &&
+                       (op->probe_profile == rc::kNoProbeProfile || op->probe.bw <= w));
+      };
+      for (int i = 0; i < 200 && !clamped(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      if (!clamped())
+        std::fprintf(stderr, "maburd radio: width %u -> %u: agent did not clamp within 200 ms\n",
+                     static_cast<unsigned>(from), static_cast<unsigned>(w));
     }
     const auto t0 = std::chrono::steady_clock::now();
     uint8_t ch = 0;
+    bool refused_cal = false, tx_power_ok = false;
     // Table lock, then the exclusive gate hold, as the hop retune takes them.
     power_table.with_lock([&] {
+      // begin_cal raises cal_active under this lock: a run that started since
+      // the check above owns the radio.
+      if (cal_active.load()) { refused_cal = true; return; }
       ch = power_table.channel();
       retune_waiting.store(true, std::memory_order_release);
       {
@@ -256,17 +271,28 @@ ConfigApplyHooks RealMode::make_apply_hooks() {
         rtl_device->SetMonitorChannel(w == 40
                                           ? SelectedChannel{ch, mabur::ht40_offset(ch), CHANNEL_WIDTH_40}
                                           : SelectedChannel{ch, 0, CHANNEL_WIDTH_20});
-        rtl_device->ReApplyTxPower();
+        tx_power_ok = rtl_device->ReApplyTxPower();
         power_table.retuned_in_gate(ch);
       }
       retune_waiting.store(false, std::memory_order_release);
     });
+    if (refused_cal) {
+      if (w < from) {
+        live_width.store(from, std::memory_order_release);
+        agent.note_width_changed(from);
+      }
+      *err = "calibration in progress";
+      return false;
+    }
+    retune_seq.fetch_add(1, std::memory_order_relaxed);
     if (w > from) {
       live_width.store(w, std::memory_order_release);
       agent.note_width_changed(w);
     }
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - t0).count();
+    std::fprintf(stderr, "maburd radio: width: tx power re-applied (%s)\n",
+                 tx_power_ok ? "ok" : "failed");
     std::fprintf(stderr, "maburd radio: width %u -> %u MHz on ch %u (%lld ms)\n",
                  static_cast<unsigned>(from), static_cast<unsigned>(w), static_cast<unsigned>(ch),
                  static_cast<long long>(ms));

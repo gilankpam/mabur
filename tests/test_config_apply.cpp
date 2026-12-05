@@ -587,6 +587,7 @@ TEST(width_hook_refusal_fails_and_keeps_file) {
   CHECK(!r.ok && r.reason == "width refused: radio not up");
   CHECK(slurp(g.path()) == g.original);
   CHECK(load_config(g.path()).radio.width == 20);
+  CHECK(g.a.live().radio.width == 20);
 }
 
 MTEST_MAIN
