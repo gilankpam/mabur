@@ -123,6 +123,10 @@ column below:
   every (channel, width) TX-power plan and writes the live one under the
   retune gate (`docs/calibration.md` "The power table follows channel and
   width");
+  `RADIO_WIDTH` retunes the radio in place on the current channel (the pair's
+  offset at 40) under the table lock and the exclusive retune gate, then
+  `RcAgent` re-clamps (narrowing) or restores a 40 rung (widening); refused
+  during a calibration run or before the radio is up;
   `RADIO_LDPC` rebuilds the control radiotaps and `RcAgent` re-applies
   the current operating point with the new flag on its next tick (every
   ladder it builds from then on uses it too); `MSP_ENABLE` starts or

@@ -192,7 +192,7 @@ ConfigApplyHooks RealMode::make_apply_hooks() {
     const auto op = shared_op.load();
     bool refused_cal = false;
     if (!power_table.replace_unless_cal(plans_for(c.radio, c.radio.wall_margin_db),
-                                        op ? op->ladder[1].bw : c.radio.width, &refused_cal)) {
+                                        op ? op->ladder[1].bw : live_width.load(), &refused_cal)) {
       // The table took the new margin's plans although the chip refused
       // them: the margin still in effect gets its own back.
       if (!refused_cal) power_table.set_plans(plans_for(c.radio, live_wall_margin.load()));
@@ -217,7 +217,7 @@ ConfigApplyHooks RealMode::make_apply_hooks() {
     const auto op = shared_op.load();
     bool refused_cal = false;
     if (!power_table.replace_unless_cal(plans_for(c.radio, live_wall_margin.load()),
-                                        op ? op->ladder[1].bw : c.radio.width, &refused_cal,
+                                        op ? op->ladder[1].bw : live_width.load(), &refused_cal,
                                         /*zero_offset=*/offset)) {
       live_power_offset.store(was);
       // The table took the refused mode's plans: the mode still in effect
@@ -226,6 +226,50 @@ ConfigApplyHooks RealMode::make_apply_hooks() {
       *err = refused_cal ? "calibration in progress" : "SetTxPowerRateDiffs failed";
       return false;
     }
+    return true;
+  };
+  apply_hooks.width = [this](uint8_t w, std::string* err) {
+    if (cal_active.load()) { *err = "calibration in progress"; return false; }
+    if (!rtl_device || !device_ready.load(std::memory_order_acquire)) {
+      *err = "radio not up";
+      return false;
+    }
+    const uint8_t from = live_width.load();
+    if (from == w) return true;
+    // Narrowing tells the agent first so nothing airs wide into a 20 MHz
+    // chip; widening tells it after the chip is wide.
+    if (w < from) {
+      live_width.store(w, std::memory_order_release);
+      agent.note_width_changed(w);
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    uint8_t ch = 0;
+    // Table lock, then the exclusive gate hold, as the hop retune takes them.
+    power_table.with_lock([&] {
+      ch = power_table.channel();
+      retune_waiting.store(true, std::memory_order_release);
+      {
+        std::unique_lock<std::shared_mutex> g(tx_gate);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        // SetMonitorChannel, not FastSetBandwidth: a drone booted at 20 holds
+        // offset 0 and FastSetBandwidth keeps the current offset.
+        rtl_device->SetMonitorChannel(w == 40
+                                          ? SelectedChannel{ch, mabur::ht40_offset(ch), CHANNEL_WIDTH_40}
+                                          : SelectedChannel{ch, 0, CHANNEL_WIDTH_20});
+        rtl_device->ReApplyTxPower();
+        power_table.retuned_in_gate(ch);
+      }
+      retune_waiting.store(false, std::memory_order_release);
+    });
+    if (w > from) {
+      live_width.store(w, std::memory_order_release);
+      agent.note_width_changed(w);
+    }
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - t0).count();
+    std::fprintf(stderr, "maburd radio: width %u -> %u MHz on ch %u (%lld ms)\n",
+                 static_cast<unsigned>(from), static_cast<unsigned>(w), static_cast<unsigned>(ch),
+                 static_cast<long long>(ms));
     return true;
   };
   apply_hooks.ldpc = [this](bool ldpc) {
@@ -239,7 +283,7 @@ ConfigApplyHooks RealMode::make_apply_hooks() {
     const auto op = shared_op.load();
     bool refused_cal = false;
     if (!power_table.replace_unless_cal(plans_for(cfg.radio, live_wall_margin.load()),
-                                        op ? op->ladder[1].bw : cfg.radio.width, &refused_cal) &&
+                                        op ? op->ladder[1].bw : live_width.load(), &refused_cal) &&
         !refused_cal)
       std::fprintf(stderr, "maburd radio: SetTxPowerRateDiffs failed after the ldpc change\n");
   };

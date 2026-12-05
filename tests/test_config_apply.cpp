@@ -86,6 +86,7 @@ struct Fake {
   bool cold_ok = true;
   bool power_ok = true;
   bool power_mode_ok = true;
+  bool width_ok = true;
   bool cal_active = false;
   bool restart_block = false;
   std::function<void()> on_set_knobs;  // runs inside set_knobs, on the apply thread
@@ -95,6 +96,7 @@ struct Fake {
   std::vector<Config> set_knobs, power_plan, power_mode, record_configure, pipeline_restart,
       after_rebuild;
   std::vector<bool> ldpc;
+  std::vector<uint8_t> width;
   std::vector<std::pair<bool, Config>> msp;
   int recorder_stop = 0, cold = 0, exit = 0;
 
@@ -126,6 +128,12 @@ struct Fake {
       power_mode.push_back(c);
       if (!power_mode_ok) *err = "calibration in progress";
       return power_mode_ok;
+    };
+    h.width = [this](uint8_t w, std::string* err) {
+      order.push_back("width");
+      width.push_back(w);
+      if (!width_ok) *err = "radio not up";
+      return width_ok;
     };
     h.ldpc = [this](bool on) {
       order.push_back("ldpc");
@@ -561,6 +569,24 @@ TEST(a_refused_power_mode_set_leaves_the_file) {
   CHECK(slurp(g.path()) == g.original);
   CHECK(!exists(g.path() + ".pre-param"));
   CHECK(g.a.live().radio.power_mode == "none");
+}
+
+TEST(width_calls_width_hook_with_candidate) {
+  Rig g;
+  const ConfigApplyResult r = apply(g.a, cfgparam::kRadioWidthRow, Value{Type::Int32, false, 40});
+  CHECK(r.ok && r.path == ConfigApplyPath::Reprogram);
+  CHECK(g.f.width == std::vector<uint8_t>{40});
+  CHECK(g.f.order == std::vector<std::string>{"width"});
+  CHECK(load_config(g.path()).radio.width == 40);
+}
+
+TEST(width_hook_refusal_fails_and_keeps_file) {
+  Rig g;
+  g.f.width_ok = false;
+  const ConfigApplyResult r = apply(g.a, cfgparam::kRadioWidthRow, Value{Type::Int32, false, 40});
+  CHECK(!r.ok && r.reason == "width refused: radio not up");
+  CHECK(slurp(g.path()) == g.original);
+  CHECK(load_config(g.path()).radio.width == 20);
 }
 
 MTEST_MAIN

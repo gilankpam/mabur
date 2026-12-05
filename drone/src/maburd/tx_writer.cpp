@@ -276,7 +276,7 @@ void tx_writer_loop(RealMode& m) {
   auto restore_operating_power = [&]() {
     const Config live_cfg = reload_config();
     const auto op = m.shared_op.load();
-    const uint8_t bw = op ? op->ladder[1].bw : m.cfg.radio.width;
+    const uint8_t bw = op ? op->ladder[1].bw : m.live_width.load();
     if (!m.power_table.replace(m.plans_for(live_cfg.radio, m.live_wall_margin.load()), bw,
                              /*zero_offset=*/true, /*clear_override=*/true))
       std::fprintf(stderr, "maburd cal: SetTxPowerRateDiffs failed restoring after the run\n");
