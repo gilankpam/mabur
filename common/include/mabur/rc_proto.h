@@ -293,7 +293,7 @@ struct Telem {
   // requests verified, source symbols re-sent, symbols refused by the air bucket.
   uint16_t nack_rx = 0, retx_syms = 0, retx_refused = 0;
 
-  // The drone's CAP_* bits and radio.width, every period.
+  // The drone's CAP_* bits and live radio width, every period.
   uint16_t chip_caps = 0;
   uint8_t width = 0;
 };

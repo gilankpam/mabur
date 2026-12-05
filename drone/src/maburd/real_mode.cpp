@@ -237,10 +237,10 @@ ConfigApplyHooks RealMode::make_apply_hooks() {
     const uint8_t from = live_width.load();
     if (from == w) return true;
     // Narrowing tells the agent first and waits for it to clamp what airs, so
-    // no 40 MHz PPDU goes out on a chip just tuned to 20; widening tells it
-    // after the chip is wide.
+    // no 40 MHz PPDU goes out on a chip just tuned to 20; live_width (Telem,
+    // the cal session) follows the retune. Widening retunes, stores, then
+    // tells the agent.
     if (w < from) {
-      live_width.store(w, std::memory_order_release);
       agent.note_width_changed(w);
       const auto clamped = [&] {
         const auto op = shared_op.load();
@@ -277,18 +277,13 @@ ConfigApplyHooks RealMode::make_apply_hooks() {
       retune_waiting.store(false, std::memory_order_release);
     });
     if (refused_cal) {
-      if (w < from) {
-        live_width.store(from, std::memory_order_release);
-        agent.note_width_changed(from);
-      }
+      if (w < from) agent.note_width_changed(from);
       *err = "calibration in progress";
       return false;
     }
     retune_seq.fetch_add(1, std::memory_order_relaxed);
-    if (w > from) {
-      live_width.store(w, std::memory_order_release);
-      agent.note_width_changed(w);
-    }
+    live_width.store(w, std::memory_order_release);
+    if (w > from) agent.note_width_changed(w);
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - t0).count();
     std::fprintf(stderr, "maburd radio: width: tx power re-applied (%s)\n",
@@ -715,7 +710,7 @@ int run_real_mode(const Config& cfg, uint8_t start_ch, const std::string& cfg_pa
 
   // radio.width is honoured by the InitWrite above: 40 tunes the standard
   // pair via ht40_offset; FastRetune keeps width and offset across every
-  // later hop.
+  // later hop, and a RADIO_WIDTH set retunes width and offset in place.
 
   // TX bring-up must be complete before anything transmits. InitWrite (on
   // radio_init_thread, started right after CreateRadio above) runs the

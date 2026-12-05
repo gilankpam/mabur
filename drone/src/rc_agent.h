@@ -675,6 +675,7 @@ class RcAgent {
   // was deleted), so a later congestion-guard reapply (which recomputes
   // shed from shed_level_ alone) can never silently drop the MAX_RANGE-
   // forced shed — most importantly, FAILSAFE's.
+  bool rung_clamped_ = false;  // the last RCF rung was wider than the radio (log edge)
   bool failsafe_shed_ = false;
 
   // Periodic re-assert interval, ms. run_bitrate_policy() only pushes on

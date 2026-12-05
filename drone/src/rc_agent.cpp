@@ -785,6 +785,12 @@ void RcAgent::on_rc_frame(const uint8_t* body, size_t len, uint64_t now_ms) {
     uint8_t mcs, bw;
     rc::decode_profile(r->profile, mode, mcs, bw);
     auto ladder = ladder_live_(mode, mcs, bw);
+    const bool clamped = bw > width_live_;
+    if (clamped && !rung_clamped_)
+      std::fprintf(stderr, "maburd radio: rung mcs%u/%u clamped to %u (width %u)\n",
+                   static_cast<unsigned>(mcs), static_cast<unsigned>(bw),
+                   static_cast<unsigned>(width_live_), static_cast<unsigned>(width_live_));
+    rung_clamped_ = clamped;
 
     State prev_state = state_;
     apply_ladder_op(ladder, r->fec_overhead_base, r->fec_overhead_enh, r->probe_profile);

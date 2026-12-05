@@ -125,8 +125,8 @@ column below:
   width");
   `RADIO_WIDTH` retunes the radio in place on the current channel (the pair's
   offset at 40) under the table lock and the exclusive retune gate. Narrowing:
-  `RcAgent` clamps what it airs first (bounded 200 ms wait), then the retune;
-  widening: the retune, then the next RCF restores a 40 rung. Refused during
+  `RcAgent` clamps what it airs first (bounded 200 ms wait), then the retune, and only then does the width Telem
+  reports change; widening: the retune, then the next RCF restores a 40 rung. Refused during
   a calibration run or before the radio is up;
   `RADIO_LDPC` rebuilds the control radiotaps and `RcAgent` re-applies
   the current operating point with the new flag on its next tick (every
