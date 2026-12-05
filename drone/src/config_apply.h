@@ -55,6 +55,7 @@ struct ConfigApplyHooks {
   std::function<void(const Config&)> set_knobs;                     // RcAgent's live knobs
   std::function<bool(const Config&, std::string* err)> power_plan;  // wall margin reprogram
   std::function<bool(const Config&, std::string* err)> power_mode;  // none/offset reprogram
+  std::function<bool(uint8_t width, std::string* err)> width;       // retune to 20/40 in place
   std::function<void(bool ldpc)> ldpc;                              // radiotaps + the agent
   std::function<void(bool enable, const Config&)> msp;              // start/stop the MSP thread
   std::function<void()> recorder_stop;                              // onboard recorder off before a rebuild

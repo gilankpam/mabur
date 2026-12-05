@@ -39,6 +39,7 @@ RcAgent::RcAgent(const Config& cfg, Actuator& act, OvOverride* ovr, uint8_t star
   knob_low_power_enable_.store(cfg.low_power.enable, std::memory_order_relaxed);
   knob_venc_fps_.store(static_cast<int>(cfg.venc.core.fps), std::memory_order_relaxed);
   ldpc_live_ = cfg.radio.ldpc;
+  width_live_ = static_cast<uint8_t>(cfg.radio.width);
 }
 
 void RcAgent::set_live_knobs(int bitrate_max_kbps, double airtime_budget, bool low_power_enable,
@@ -62,8 +63,12 @@ void RcAgent::note_ldpc_changed(bool ldpc) {
   ldpc_pending_.store(ldpc ? 1 : 0, std::memory_order_relaxed);
 }
 
+void RcAgent::note_width_changed(uint8_t width) {
+  width_pending_.store(width, std::memory_order_relaxed);
+}
+
 std::array<LayerTxSpec, 2> RcAgent::ladder_live_(PhyMode mode, uint8_t mcs, uint8_t bw) const {
-  return rc::ladder_from(mode, mcs, bw, ldpc_live_);
+  return rc::ladder_from(mode, mcs, std::min(bw, width_live_), ldpc_live_);
 }
 
 // note_ldpc_changed's agent-thread consumption: the current op's rung is
@@ -73,7 +78,7 @@ std::array<LayerTxSpec, 2> RcAgent::ladder_live_(PhyMode mode, uint8_t mcs, uint
 // same way apply_ladder_op built it. shed is untouched: this is the same
 // operating point with a new flag, not a new one, so generation is not
 // bumped either -- reapply_with_shed's rule for an unchanged rung.
-void RcAgent::rebuild_current_op_ldpc_() {
+void RcAgent::rebuild_current_op_() {
   const LayerTxSpec rung = applied_.ladder[1];
   applied_.ladder = ladder_live_(rung.mode, rung.mcs, rung.bw);
   if (applied_.probe_profile != rc::kNoProbeProfile) {
@@ -780,6 +785,12 @@ void RcAgent::on_rc_frame(const uint8_t* body, size_t len, uint64_t now_ms) {
     uint8_t mcs, bw;
     rc::decode_profile(r->profile, mode, mcs, bw);
     auto ladder = ladder_live_(mode, mcs, bw);
+    const bool clamped = bw > width_live_;
+    if (clamped && !rung_clamped_)
+      std::fprintf(stderr, "maburd radio: rung mcs%u/%u clamped to %u (width %u)\n",
+                   static_cast<unsigned>(mcs), static_cast<unsigned>(bw),
+                   static_cast<unsigned>(width_live_), static_cast<unsigned>(width_live_));
+    rung_clamped_ = clamped;
 
     State prev_state = state_;
     apply_ladder_op(ladder, r->fec_overhead_base, r->fec_overhead_enh, r->probe_profile);
@@ -976,7 +987,13 @@ void RcAgent::tick(uint64_t now_ms, const RadioHealth& health) {
   const int ldpc_req = ldpc_pending_.exchange(-1, std::memory_order_relaxed);
   if (ldpc_req >= 0) {
     ldpc_live_ = ldpc_req != 0;
-    rebuild_current_op_ldpc_();
+    rebuild_current_op_();
+  }
+  // note_width_changed's handoff, same shape: clamp the current op to it.
+  const int width_req = width_pending_.exchange(-1, std::memory_order_relaxed);
+  if (width_req >= 0) {
+    width_live_ = static_cast<uint8_t>(width_req);
+    rebuild_current_op_();
   }
 
   // Arm-state intake sits HERE — below the unconfirmed-move and

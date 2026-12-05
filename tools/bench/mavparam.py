@@ -63,7 +63,7 @@ RESULT_NAMES = {
 DRONE_SYSTEM = 1
 DRONE_COMPONENT = 191  # MAV_COMP_ID_ONBOARD_COMPUTER
 
-# The 15-row parameter table, id -> wire type ('b' Bool, 'i' Int32,
+# The 16-row parameter table, id -> wire type ('b' Bool, 'i' Int32,
 # 'f' Real32, 's' Str/CUSTOM). common/include/mabur/config_params.h is the
 # source of truth for ids and types; this copy is kept in sync by hand.
 TABLE = [
@@ -82,6 +82,7 @@ TABLE = [
     ("VENC_MIRROR", "b"),
     ("VENC_FLIP", "b"),
     ("RADIO_PWR_MODE", "s"),
+    ("RADIO_WIDTH", "i"),
 ]
 TYPE_BY_ID = dict(TABLE)
 

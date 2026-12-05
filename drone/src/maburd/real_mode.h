@@ -182,6 +182,10 @@ struct RealMode {
   std::atomic<bool> live_ldpc{cfg.radio.ldpc};
   std::atomic<uint32_t> radiotap_gen{0};
 
+  // The radio width in force (20 or 40): bring-up's file value, then every
+  // applied RADIO_WIDTH. Runtime readers use this, not cfg.radio.width.
+  std::atomic<uint8_t> live_width{static_cast<uint8_t>(cfg.radio.width)};
+
   RealActuator actuator;
 
   // VTX onboard recorder. Constructed before the agent (which reaches it

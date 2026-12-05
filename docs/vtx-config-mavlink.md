@@ -1,7 +1,7 @@
 # VTX config over MAVLink
 
-The drone's MAVLink component (`docs/mavlink.md`) serves fifteen parameters
-over seventeen keys of `/etc/mabur.toml` (`VENC_MODE` spells three) as
+The drone's MAVLink component (`docs/mavlink.md`) serves sixteen parameters
+over eighteen keys of `/etc/mabur.toml` (`VENC_MODE` spells three) as
 MAVLink extended parameters (`PARAM_EXT_*`): a ground end holding the link
 key can list, read and set them while linked. A set applies to the running
 `maburd` before it is published to the file — a knob takes effect on
@@ -35,7 +35,7 @@ addressed to system 1, component 191; its replies share the component's
 outbound queue and the tunnel's uplink pacing.
 
 - **List.** One `PARAM_EXT_VALUE` per table row, in table order,
-  `param_count` 15 and `param_index` = the row. Values are read by loading
+  `param_count` 16 and `param_index` = the row. Values are read by loading
   the file with the boot loader (`mabur::load_config`) on every request,
   so a list shows a set made a moment ago or an ssh edit. A file that no
   longer loads answers nothing and logs the loader's reason. A list
@@ -118,11 +118,16 @@ column below:
   value is written to a live atomic `RcAgent` reads on its next tick.
   Nothing stops.
 - **Reprogram** (`RADIO_WALL_MARGN`, `RADIO_LDPC`, `MSP_ENABLE`,
-  `RADIO_PWR_MODE`): a radio
+  `RADIO_PWR_MODE`, `RADIO_WIDTH`): a radio
   or peripheral setting changes in place. `RADIO_WALL_MARGN` rebuilds
   every (channel, width) TX-power plan and writes the live one under the
   retune gate (`docs/calibration.md` "The power table follows channel and
   width");
+  `RADIO_WIDTH` retunes the radio in place on the current channel (the pair's
+  offset at 40) under the table lock and the exclusive retune gate. Narrowing:
+  `RcAgent` clamps what it airs first (bounded 200 ms wait), then the retune, and only then does the width Telem
+  reports change; widening: the retune, then the next RCF restores a 40 rung. Refused during
+  a calibration run or before the radio is up;
   `RADIO_LDPC` rebuilds the control radiotaps and `RcAgent` re-applies
   the current operating point with the new flag on its next tick (every
   ladder it builds from then on uses it too); `MSP_ENABLE` starts or
@@ -214,6 +219,7 @@ quoted string).
 | 12 | `VENC_MIRROR` | `venc.mirror` | Bool | rebuild | Flip the picture left-right, for a camera mounted mirrored |
 | 13 | `VENC_FLIP` | `venc.flip` | Bool | rebuild | Flip the picture upside down, for a camera mounted upside down |
 | 14 | `RADIO_PWR_MODE` | `radio.power_mode` | Str | reprogram | TX power: none flies the chip's own table, offset the drone's measured walls |
+| 15 | `RADIO_WIDTH` | `radio.width` | Int32 | reprogram | Radio channel width in MHz, 20 or 40; the ground station sets it from its ladder |
 
 "apply" comes from each row's `Apply` value in the table itself
 (`cfgparam::apply_name`, `common/include/mabur/config_params.h`) — how the

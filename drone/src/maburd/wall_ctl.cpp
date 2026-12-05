@@ -97,7 +97,7 @@ cal::AckResult DeviceWallCtl::check(uint8_t channel, uint8_t bw, bool if_missing
   if (channel <= 14 || !channel_set_member(m_.cfg.radio.channels, channel))
     return cal::AckResult::BadChannel;
   if (bw != 20 && bw != 40) return cal::AckResult::BadWidth;
-  if (bw == 40 && m_.cfg.radio.width == 20) return cal::AckResult::BadWidth;
+  if (bw == 40 && m_.live_width.load() == 20) return cal::AckResult::BadWidth;
   // Held is decided last, on the resolved channel, so a request the drone
   // would refuse is still refused.
   if (if_missing) {
@@ -122,7 +122,7 @@ void DeviceWallCtl::start(uint8_t channel, uint8_t bw, uint64_t now_ms) {
   // ht40_offset, and every member of radio.channels shares one at width 40
   // (channel_set_issue), so the measured channel lands on the standard pair
   // the link flies there.
-  narrowed_ = bw == 20 && m_.cfg.radio.width == 40;
+  narrowed_ = bw == 20 && m_.live_width.load() == 40;
   IRtlRadio* dev = m_.rtl_device;
   m_.power_table.with_lock([&] {
     exclusive(m_, [&] {

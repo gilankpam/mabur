@@ -1455,6 +1455,7 @@ TEST(probe_rcf_does_not_change_bitrate) {
 // (docs/bw40.md).
 TEST(probe_rcf_airs_at_the_probe_profiles_own_width) {
   Config cfg = make_cfg();
+  cfg.radio.width = 40;   // a 40-capable drone
   MockActuator act;
   RcAgent agent(cfg, act);
   agent.tick(0, RadioHealth{});
@@ -3468,6 +3469,71 @@ TEST(ldpc_change_reapplies_current_op_next_tick) {
   CHECK(act.applied.back().ladder[1].ldpc == false);
   CHECK(act.applied.back().ladder[1].mcs == prev.ladder[1].mcs);  // same rung
   CHECK(act.applied.back().generation == prev.generation);       // not a new op
+}
+
+namespace {
+// Link up on a 3/40 rung with a 4/40 probe at the given live width.
+std::vector<uint8_t> width_rcf(RcAgent& agent, MockActuator& act, uint32_t& vtx, uint8_t seq) {
+  agent.tick(0, RadioHealth{});
+  if (vtx == 0) vtx = ack_agent(agent, act);
+  return make_rcf_wire(seq, encode_profile(PhyMode::HT, 3, 40), 8, 8,
+                       encode_profile(PhyMode::HT, 4, 40), vtx);
+}
+}  // namespace
+
+TEST(clamp_40_rung_and_probe_to_live_width_20) {
+  Config cfg = make_cfg(); cfg.radio.width = 20;
+  MockActuator act; RcAgent agent(cfg, act);
+  uint32_t vtx = 0;
+  auto w = width_rcf(agent, act, vtx, 1);
+  agent.on_rc_frame(w.data(), w.size(), 100);
+  CHECK(act.applied.back().ladder[0].bw == 20 && act.applied.back().ladder[1].bw == 20);
+  CHECK(act.applied.back().ladder[1].mcs == 3);
+  CHECK(act.applied.back().probe.bw == 20 && act.applied.back().probe.mcs == 4);
+}
+
+TEST(clamp_leaves_40_alone_at_live_width_40) {
+  Config cfg = make_cfg(); cfg.radio.width = 40;
+  MockActuator act; RcAgent agent(cfg, act);
+  uint32_t vtx = 0;
+  auto w = width_rcf(agent, act, vtx, 1);
+  agent.on_rc_frame(w.data(), w.size(), 100);
+  CHECK(act.applied.back().ladder[1].bw == 40);
+  CHECK(act.applied.back().probe.bw == 40);
+}
+
+TEST(width_narrow_reapplies_current_op_next_tick) {
+  Config cfg = make_cfg(); cfg.radio.width = 40;
+  MockActuator act; RcAgent agent(cfg, act);
+  uint32_t vtx = 0;
+  auto w = width_rcf(agent, act, vtx, 1);
+  agent.on_rc_frame(w.data(), w.size(), 100);
+  const size_t na = act.applied.size();
+  const AppliedOp prev = act.applied.back();
+  CHECK(prev.ladder[1].bw == 40);
+
+  agent.note_width_changed(20);
+  agent.tick(200, RadioHealth{});
+  REQUIRE(act.applied.size() == na + 1);
+  CHECK(act.applied.back().ladder[1].bw == 20);
+  CHECK(act.applied.back().ladder[1].mcs == prev.ladder[1].mcs);
+  CHECK(act.applied.back().generation == prev.generation);
+}
+
+TEST(width_widen_takes_effect_on_next_rcf) {
+  Config cfg = make_cfg(); cfg.radio.width = 20;
+  MockActuator act; RcAgent agent(cfg, act);
+  uint32_t vtx = 0;
+  auto w = width_rcf(agent, act, vtx, 1);
+  agent.on_rc_frame(w.data(), w.size(), 100);
+  CHECK(act.applied.back().ladder[1].bw == 20);
+
+  agent.note_width_changed(40);
+  agent.tick(200, RadioHealth{});
+  auto w2 = make_rcf_wire(2, encode_profile(PhyMode::HT, 3, 40), 8, 8,
+                          encode_profile(PhyMode::HT, 4, 40), vtx);
+  agent.on_rc_frame(w2.data(), w2.size(), 300);
+  CHECK(act.applied.back().ladder[1].bw == 40);
 }
 
 // ---- update-only session --------------------------------------------------

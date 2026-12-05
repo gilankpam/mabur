@@ -266,6 +266,12 @@ bool ConfigApplier::dispatch(size_t row_idx, const std::string& field, const Con
         *reason = "power mode refused: " + err;
         return false;
       }
+      if (is(row, "radio", "width")) {
+        std::string err;
+        if (hooks_.width(static_cast<uint8_t>(cand.radio.width), &err)) return true;
+        *reason = "width refused: " + err;
+        return false;
+      }
       if (is(row, "radio", "ldpc")) {
         hooks_.ldpc(cand.radio.ldpc);
         return true;

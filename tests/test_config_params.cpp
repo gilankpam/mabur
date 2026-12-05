@@ -4,8 +4,8 @@
 #include <set>
 #include <string>
 using namespace mabur::cfgparam;
-TEST(fifteen_rows_in_spec_order) {
-  REQUIRE(kCount == 15);
+TEST(sixteen_rows_in_spec_order) {
+  REQUIRE(kCount == 16);
   CHECK(!std::strcmp(kTable[0].id, "RADIO_WALL_MARGN") && !std::strcmp(kTable[0].section, "radio") && !std::strcmp(kTable[0].key, "wall_margin_db") && kTable[0].type == Type::Real32);
   CHECK(!std::strcmp(kTable[1].id, "RADIO_LDPC")     && kTable[1].type == Type::Bool);
   CHECK(!std::strcmp(kTable[2].id, "VENC_MODE")      && kTable[2].type == Type::Str);
@@ -23,6 +23,12 @@ TEST(fifteen_rows_in_spec_order) {
   CHECK(kVencModeRow == 2);
   CHECK(find("VENC_MODE") == 2);
   CHECK(find("VENC_FPS") == -1);
+}
+TEST(radio_width_row_is_appended_reprogram_int32) {
+  CHECK(kRadioWidthRow == 15);
+  CHECK(!std::strcmp(kTable[15].id, "RADIO_WIDTH") && !std::strcmp(kTable[15].section, "radio") &&
+        !std::strcmp(kTable[15].key, "width") && kTable[15].type == Type::Int32 &&
+        kTable[15].apply == Apply::Reprogram);
 }
 TEST(parse_mode_text_shape) {
   int f, w, h; bool b;

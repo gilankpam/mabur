@@ -60,6 +60,8 @@ inline constexpr Row kTable[] = {
      "Flip the picture upside down, for a camera mounted upside down"},
     {"RADIO_PWR_MODE", "radio", "power_mode", Type::Str, Apply::Reprogram,
      "TX power: none flies the chip's own table, offset the drone's measured walls"},  // the TX-power plans are rebuilt in place
+    {"RADIO_WIDTH", "radio", "width", Type::Int32, Apply::Reprogram,
+     "Radio channel width in MHz, 20 or 40; the ground station sets it from its ladder"},
 };
 inline constexpr size_t kCount = sizeof(kTable) / sizeof(kTable[0]);
 inline constexpr int kMaxIdLen = 16;
@@ -67,6 +69,7 @@ inline constexpr int kMaxIdLen = 16;
 // kTable's row index for VENC_MODE -- the one row whose Str value packs
 // three config keys (venc.fps, venc.size and venc.binning) instead of one.
 inline constexpr size_t kVencModeRow = 2;
+inline constexpr size_t kRadioWidthRow = 15;
 
 // At most this many digits per VENC_MODE number: every value fits an int
 // with room to spare, so the text never overflows on its way in.

@@ -1523,6 +1523,8 @@ TEST(nack_section_defaults_and_bounds) {
 
 // ---- radio.width is real (40 MHz rungs) ---------------------------------
 
+TEST(radio_width_defaults_to_20) { CHECK(Config{}.radio.width == 20); }
+
 TEST(radio_width_accepts_20_and_40_only) {
   auto p20 = write_temp_toml("[radio]\nchannels = [136]\nwidth = 20\n");
   CHECK(load_config(p20.string()).radio.width == 20);

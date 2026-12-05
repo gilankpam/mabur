@@ -108,7 +108,7 @@ frozen ("Frozen handshake" below):
   counter once inside a 64-wide anti-replay window per pair (`MavTunnel`,
   `docs/mavlink.md`).
 - **Telem** (drone to GS): carries the drone's `chip_caps` (`CAP_*`) and
-  `width` (its `radio.width`) every period. Flags bit1 is `kTelemAuthReject`
+  `width` (the drone's live radio width) every period. Flags bit1 is `kTelemAuthReject`
   (`0x02`) — at least one control frame failed verification this
   telemetry period. (Bit1 was `radio_rx_ok` before the 2026-09-30 telem
   diet; a recording from before that date reads bit1 as the old meaning —

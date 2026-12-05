@@ -76,7 +76,7 @@ void agent_loop(RealMode& m) {
     ti.auth_reject = m.agent.take_auth_reject();
     ti.rec_status = m.vtx_rec.status_byte();
     ti.chip_caps = rc::CAP_FRAME_WIRE | rc::CAP_TELEMETRY | rc::CAP_CALIBRATE | rc::CAP_MAVLINK;
-    ti.width = static_cast<uint8_t>(m.cfg.radio.width);
+    ti.width = static_cast<uint8_t>(m.live_width.load());
     // have_feedback() false means no RCF has EVER been accepted (still
     // BOOT/RENDEZVOUS) — 0 would read as maximally fresh, the opposite of
     // the truth. Pass a value make_telem's saturate<uint16_t> clamps to
