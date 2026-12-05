@@ -128,7 +128,7 @@ when all of these hold: the link is in `SESSION`, the drone advertises
 `CAP_CALIBRATE`, the drone's `MABUR_IDENT` names a chip that can measure
 its walls (`RTL8822E`, the 8812EU), the GS's copy of the drone's parameter table is complete
 (`docs/vtx-config-mavlink.md`), `RADIO_PWR_MODE` reads `offset`, no run or
-channel pick is in progress, and the boot channel pick has closed. A
+channel pick is in progress, the boot channel pick has closed, and the drone's width (`RADIO_WIDTH`) equals the GS's or is held (the drone refused it). A
 drone whose parameter table does not match the GS's (a table mismatch, or
 an older drone without `RADIO_PWR_MODE`) never triggers a run, and neither
 does one whose card cannot measure (the 8812CU reports `RTL8822C`): it flies
