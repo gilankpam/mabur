@@ -440,6 +440,14 @@ class RcAgent {
   // thread; a one-slot pending value, consumed on the agent thread.
   void note_ldpc_changed(bool ldpc);
 
+  // The live radio width changed (radio.width): on the next tick the agent
+  // adopts it and republishes the current op with every rung and probe
+  // aired at min(commanded bw, width). Narrowing therefore bites at once;
+  // widening is restored by the next RCF, which re-decodes the commanded
+  // profile (applied_.ladder only holds the clamped width). Any thread; a
+  // one-slot pending value, consumed on the agent thread.
+  void note_width_changed(uint8_t width);
+
  private:
   const Config& cfg_;
   Actuator& act_;
@@ -608,17 +616,21 @@ class RcAgent {
   // instead of cfg_.radio.ldpc; seeded from it in the constructor and
   // updated only by tick()'s consumption of ldpc_pending_.
   bool ldpc_live_ = true;
+  // note_width_changed's handoff (-1 = none pending) and the agent-thread
+  // live width every ladder build clamps to; seeded from cfg_.radio.width.
+  std::atomic<int> width_pending_{-1};
+  uint8_t width_live_ = 20;
 
   // Builds the 2-slot ladder for (mode, mcs, bw) under the live LDPC flag
   // -- the one construction both the RCF path (on_rc_frame/apply_ladder_op)
   // and note_ldpc_changed's rebuild share, so neither can forget it.
   std::array<rc::LayerTxSpec, 2> ladder_live_(rc::PhyMode mode, uint8_t mcs, uint8_t bw) const;
-  // note_ldpc_changed's agent-thread half: rebuilds the current op's ladder
+  // note_ldpc_changed's / note_width_changed's agent-thread half: rebuilds the current op's ladder
   // (and probe spec, if one is active) for its own rung under the new flag
-  // and republishes. Not a new operating point -- the rung is unchanged --
+  // or width and republishes. Not a new operating point -- the rung is unchanged --
   // so generation is not bumped, the same rule reapply_with_shed follows
   // for an unchanged rung.
-  void rebuild_current_op_ldpc_();
+  void rebuild_current_op_();
 
   // GS-requested IDR. The last RCF
   // idr_epoch seen this session (0 at every session edge) and whether a
