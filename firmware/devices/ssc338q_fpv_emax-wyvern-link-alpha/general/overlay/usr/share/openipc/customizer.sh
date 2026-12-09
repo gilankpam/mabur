@@ -3,13 +3,13 @@
 # Run once by S30customizer, guarded by /etc/custom.ok in the overlay -- so
 # it re-runs whenever the overlay is wiped, which `sysupgrade -n` does.
 
-# Set custom upgrade url -- mabur's release, not upstream OpenIPC's: the
-# upstream ssc338q_fpv_emax-wyvern-link image is stock majestic + wfb-ng, so a
-# sysupgrade pulling it would silently replace maburd.
-# releases/latest is the newest v* release (snapshots are pre-releases and
-# never Latest); each release carries this unversioned file name next to the
-# versioned one. A minor-version release changes the drone<->GS contract:
-# update the ground station with it (docs/releases.md).
+# Pin the upgrade url away from upstream OpenIPC: with `upgrade` unset, a
+# plain sysupgrade falls back to an upstream image (stock majestic + wfb-ng),
+# which would silently replace maburd.
+# Releases carry only versioned file names, so this one is not found and a
+# plain sysupgrade stops at "Cannot retrieve" before writing anything. The
+# drone updates over the radio (docs/deploy.md), or by `sysupgrade --url=`
+# with a versioned release asset (docs/releases.md).
 fw_setenv upgrade 'https://github.com/gilankpam/mabur/releases/latest/download/ssc338q_fpv_emax-wyvern-link-alpha-nor.tgz'
 
 # Boot-time settings, shipped in the image so a device does not need them

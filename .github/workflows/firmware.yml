@@ -184,15 +184,8 @@ jobs:
           gh release delete snapshot --cleanup-tag -y || true
           gh release create snapshot dist/*.tgz dist/*.bin dist/*-maburd dist/*-maburd.sha256 --prerelease \
             --title "snapshot (${SHA:0:8})" --notes-file notes.md
-      # Each image also goes up under its unversioned name: the drones'
-      # `upgrade` URL (customizer.sh) is releases/latest/download/<board>-nor.tgz.
       - name: Release
         if: needs.version.outputs.kind == 'release'
         run: |
-          mkdir -p latest
-          for f in dist/mabur-"$VERSION"-*; do
-            cp "$f" "latest/${f#dist/mabur-"$VERSION"-}"
-          done
-          ls -l latest
-          gh release create "$VERSION" dist/*.tgz dist/*.bin dist/*-maburd dist/*-maburd.sha256 latest/* --verify-tag \
+          gh release create "$VERSION" dist/*.tgz dist/*.bin dist/*-maburd dist/*-maburd.sha256 --verify-tag \
             --title "$VERSION" --notes-file notes.md --latest

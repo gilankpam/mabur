@@ -22,13 +22,17 @@ Files: `mabur-<version>-<board>-nor.tgz` (the sysupgrade image) and
 and, per board, the drone binary `mabur-<version>-<board>-maburd` with its
 `.sha256` (the same stripped `maburd` the image carries, with the release and
 board compiled in; the ground station pushes it to the drone over the radio),
-where `<version>` is the tag, `snapshot-<sha8>` or `pr<N>-<sha8>`. A release
-also carries the same images under their unversioned names
-(`<board>-nor.tgz`, `u-boot-ssc338q-nor-padded.bin`): each board's
-`customizer.sh` sets the drone's `upgrade` URL to
-`https://github.com/gilankpam/mabur/releases/latest/download/<board>-nor.tgz`.
-Snapshots are pre-releases and never Latest, so an online upgrade only
-ever takes a release.
+where `<version>` is the tag, `snapshot-<sha8>` or `pr<N>-<sha8>`. Every
+file name carries the version; there are no unversioned copies. Snapshots
+are pre-releases and never Latest.
+
+The drone updates over the radio (`docs/deploy.md` "Over-the-air update"),
+not by `sysupgrade`. Each board's `customizer.sh` still sets the drone's
+`upgrade` URL to `releases/latest/download/<board>-nor.tgz`, a file no
+release carries: a plain `sysupgrade` then fails before writing anything,
+where an unset `upgrade` would fetch upstream OpenIPC's image, which has no
+`maburd`. To reflash from a release, pass the versioned image:
+`sysupgrade -n --url=https://github.com/gilankpam/mabur/releases/download/<tag>/mabur-<tag>-<board>-nor.tgz`.
 
 ## Version rule
 
