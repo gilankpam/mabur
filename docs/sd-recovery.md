@@ -52,7 +52,7 @@ it.
 Take the images from the `-nor.tgz` of the release you want on the board:
 
 ```sh
-tar xzf ssc338q_fpv_openipc-urllc-aio-nor.tgz
+tar xzf mabur-<version>-ssc338q_fpv_openipc-urllc-aio-nor.tgz
 md5sum -c uImage.ssc338q.md5sum rootfs.squashfs.ssc338q.md5sum
 ```
 

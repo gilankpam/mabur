@@ -59,14 +59,13 @@ ssh $HOST "fw_setenv bootargs '<bootargs with 8192k(rootfs)>'" && ssh $HOST rebo
 ssh $HOST 'cat /proc/mtd'                 # mtd3 "rootfs" must be 00800000
 ```
 
-Then flash the image from a mabur release (`docs/releases.md`; the board's
-`upgrade` URL is set to mabur's latest release by `customizer.sh` after the
-first boot, not before):
+Then flash the image from a mabur release (`docs/releases.md`):
 
 ```sh
-scp -O ssc338q_fpv_emax-wyvern-link-alpha-nor.tgz $HOST:/tmp/
-ssh $HOST 'cd /tmp && tar xzf ssc338q_fpv_emax-wyvern-link-alpha-nor.tgz && \
-  sysupgrade -f --kernel=/tmp/uImage.ssc338q --rootfs=/tmp/rootfs.squashfs.ssc338q -n'
+img=mabur-<version>-ssc338q_fpv_emax-wyvern-link-alpha-nor.tgz
+scp -O $img $HOST:/tmp/
+ssh $HOST "cd /tmp && tar xzf $img && \
+  sysupgrade -f --kernel=/tmp/uImage.ssc338q --rootfs=/tmp/rootfs.squashfs.ssc338q -n"
 ```
 
 **Verify by reading back, not by sysupgrade's output**: the squashfs
