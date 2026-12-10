@@ -304,7 +304,7 @@ display's vblank: the page measures its own refresh from rAF timestamps
 the summed steps over the summed whole periods they span, taken over the
 steps near the median), feeds the
 same `PhaseLock`/`RateMatch` C++ sources through WASM exports
-([`web/src/web_phase.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/web/src/web_phase.cpp)), and holds a decoded frame to its release tick
+(`PhaseDriver`, [`gs/player/src/phase_driver.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/player/src/phase_driver.cpp)), and holds a decoded frame to its release tick
 instead of drawing it on arrival (`HoldQueue`). The offset reaches the
 drone the same way as from `maburplay`: through the core's RCF `snr_off`.
 Spotter mode sends no RCFs and runs no phase-lock calls at all. See
