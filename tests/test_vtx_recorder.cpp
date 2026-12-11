@@ -1,5 +1,6 @@
 #include <unistd.h>
 
+#include <array>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -7,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "mabur/osd_rec.h"
 #include "mtest.h"
 #include "vtx_recorder.h"
 
@@ -213,7 +215,9 @@ TEST(rotation_opens_the_next_file_on_the_next_key) {
   r.service(0);                    // file 2
   CHECK(r.files() == 2);
   CHECK(fs::exists(t.dir + "/record-0000.mp4"));
+  CHECK(fs::exists(t.dir + "/record-0000.osd"));
   CHECK(fs::exists(t.dir + "/record-0001.mp4"));
+  CHECK(fs::exists(t.dir + "/record-0001.osd"));
   CHECK(ch.idrs >= 1);
 }
 
@@ -397,6 +401,61 @@ TEST(set_config_enables_and_disables_the_next_start) {
   CHECK(r.state() == RecState::Error);
   CHECK(r.err() == RecErr::Disabled);
   CHECK(ch.starts == 1);
+}
+
+TEST(records_companion_osd_file_and_rotates_alongside_mp4) {
+  Tree t;
+  FakeChannel ch;
+  RecorderLimits lim;
+  lim.rotate_bytes = 50000;
+  VtxRecorder r(t.cfg(), ch, 1920, 1080, t.paths, lim);
+  uint64_t fake_now_ms = 1000;
+  r.now_ms = [&] { return fake_now_ms; };
+  r.set_fc_variant({'B', 'T', 'F', 'L'});
+
+  MspScreen scr;
+  MspMessage msg;
+  msg.cmd = MSP_CMD_DISPLAYPORT;
+  msg.payload = {MSP_DP_DRAW_STRING, 1, 2, 0, 'O', 'S', 'D', '1'};
+  scr.apply(msg);
+  msg.payload = {MSP_DP_DRAW_SCREEN};
+  scr.apply(msg);
+  r.on_osd_screen(scr, 900);  // cached before start
+
+  r.request(true);
+  r.service(0);
+  feed(r, key_au(), 1000, true);
+  feed(r, p_au(), 34334, false);
+  r.service(0);
+  CHECK(r.state() == RecState::Recording);
+  CHECK(fs::exists(t.dir + "/record-0000.mp4"));
+  CHECK(fs::exists(t.dir + "/record-0000.osd"));
+
+  fake_now_ms = 1250;
+  msg.payload = {MSP_DP_DRAW_STRING, 1, 2, 0, 'O', 'S', 'D', '2'};
+  scr.apply(msg);
+  msg.payload = {MSP_DP_DRAW_SCREEN};
+  scr.apply(msg);
+  r.on_osd_screen(scr, 1250);
+  r.service(0);
+
+  r.request(false);
+  r.service(0);
+
+  std::ifstream fo(t.dir + "/record-0000.osd", std::ios::binary);
+  const std::vector<uint8_t> osd((std::istreambuf_iterator<char>(fo)),
+                                 std::istreambuf_iterator<char>());
+  REQUIRE(osd.size() == OsdFileWriter::kHeaderBytes + 2 * OsdFileWriter::kFrameBytes);
+  CHECK((std::string(osd.begin(), osd.begin() + 4) == "BTFL"));
+  const size_t f0 = OsdFileWriter::kHeaderBytes;
+  const size_t f1 = f0 + OsdFileWriter::kFrameBytes;
+  CHECK(osd[f0 + 4 + (1 * 53 + 5) * 2] == '1');
+  CHECK(osd[f1 + 4 + (1 * 53 + 5) * 2] == '2');
+  const uint32_t t1 = static_cast<uint32_t>(osd[f1]) |
+                      (static_cast<uint32_t>(osd[f1 + 1]) << 8) |
+                      (static_cast<uint32_t>(osd[f1 + 2]) << 16) |
+                      (static_cast<uint32_t>(osd[f1 + 3]) << 24);
+  CHECK(t1 == 250u);
 }
 
 MTEST_MAIN

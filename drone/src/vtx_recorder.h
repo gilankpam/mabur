@@ -12,6 +12,7 @@
 // A refused start (no slot/card/mount/space, channel missing) is NOT retried
 // on its own: the next off->on wish retries, so a missing card never becomes
 // a probe storm. Stops only on a received off-wish, LowSpace or WriteError.
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -26,6 +27,8 @@
 #include "mabur/dvr_mux.h"
 #include "mabur/dvr_name.h"
 #include "mabur/hevc_params.h"
+#include "mabur/msp_dp.h"
+#include "mabur/osd_rec.h"
 
 namespace mabur {
 
@@ -87,6 +90,10 @@ class VtxRecorder {
   // while copying, so nothing here rescans it. Otherwise it is Annex-B and
   // the key flag is double-checked against the bitstream.
   void on_au(const uint8_t* au, size_t n, uint32_t pts_us, bool key, bool prefixed = false);
+  // Full-rate FC DisplayPort screen snapshot from the MSP serial thread.
+  // Cached even while idle so the next opened `.osd` starts with t=0 content.
+  void on_osd_screen(const MspScreen& screen, uint64_t mono_ms);
+  void set_fc_variant(const std::array<char, 4>& id);
   bool service(int wait_ms);   // one worker iteration; true if it did work
   // True once the worker has finished acting on the latest request(): the
   // channel is started or stopped as wished. An armed recorder reads Off
@@ -103,6 +110,8 @@ class VtxRecorder {
 
   // Mints the next file path; default DvrNamer::next(dir) (record-NNNN.mp4).
   std::function<std::string(const std::string& dir)> mint;
+  // Monotonic millisecond clock used to anchor `.osd` open time.
+  std::function<uint64_t()> now_ms;
 
  private:
   struct Au {
@@ -111,12 +120,21 @@ class VtxRecorder {
     bool key = false;
     bool prefixed = false;  // MP4 layout already (see on_au)
   };
+  struct OsdFrame {
+    uint64_t mono_ms = 0;
+    int rows = 0;
+    int cols = 0;
+    std::vector<uint16_t> cells;
+  };
 
   RecErr probe() const;
   void do_start();
   void do_stop();
   void fail(RecErr e);
   void write_au(Au& a);  // moves a.data into the muxer
+  void open_osd_sidecar();
+  void close_osd_sidecar(bool durable);
+  uint32_t video_elapsed_ms() const;
   void set_status(RecState s, RecErr e) {
     status_.store(pack_rec_status(s, e), std::memory_order_relaxed);
   }
@@ -131,6 +149,10 @@ class VtxRecorder {
   std::condition_variable cv_;
   // Guarded by mx_:
   std::deque<Au> q_;
+  std::deque<OsdFrame> osd_q_;
+  OsdFrame latest_osd_;
+  bool have_osd_ = false;
+  std::array<char, 4> fc_variant_ = {'B', 'T', 'F', 'L'};
   bool desired_ = false;
   uint64_t gen_ = 0, handled_gen_ = 0;
   bool need_key_ = true;     // drop until a key AU: a file never holds an orphan P
@@ -144,6 +166,12 @@ class VtxRecorder {
   bool running_ = false;
   bool file_open_ = false;
   DvrMux mux_;
+  OsdFileWriter osd_writer_;
+  bool osd_warned_ = false;
+  uint64_t file_open_mono_ms_ = 0;
+  bool has_video_pts_ = false;
+  uint32_t last_video_pts_ = 0;
+  uint64_t video_elapsed_us_ = 0;
   HevcParams params_;
   uint64_t last_frag_ = 0;
   uint64_t files_ = 0;

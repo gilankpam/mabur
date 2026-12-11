@@ -37,6 +37,12 @@ class MspSource {
   using MessageHook = std::function<void(const MspMessage&)>;
   void set_message_hook(MessageHook h) { hook_ = std::move(h); }
 
+  // Optional observer for every completed DisplayPort screen (DRAW_SCREEN),
+  // invoked on the serial thread BEFORE the RF update_rate_hz gate so
+  // onboard recorders capture the full FC OSD cadence.
+  using ScreenHook = std::function<void(const MspScreen&, uint64_t now_ms)>;
+  void set_screen_hook(ScreenHook h) { screen_hook_ = std::move(h); }
+
   uint64_t snapshots_sent() const { return snapshots_sent_; }
   uint64_t snapshots_gated() const { return snapshots_gated_; }
   uint64_t truncated() const { return truncated_; }
@@ -54,6 +60,7 @@ class MspSource {
   bool have_forwarded_ = false;
   uint64_t snapshots_sent_ = 0, snapshots_gated_ = 0, truncated_ = 0;
   MessageHook hook_;
+  ScreenHook screen_hook_;
 };
 
 }  // namespace mabur
