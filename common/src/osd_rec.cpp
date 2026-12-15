@@ -1,9 +1,10 @@
 #include "mabur/osd_rec.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 #include <unistd.h>
+
+#include "mabur/raw_dvr.h"
 
 namespace mabur {
 namespace {
@@ -94,6 +95,8 @@ bool OsdFileWriter::open(const std::string& path, const char fc_id[4]) {
 bool OsdFileWriter::write_frame(uint32_t elapsed_ms, const MspScreen& screen) {
   if (!f_ || !ok_) return false;
   std::array<uint16_t, kGridCells> grid{};
+  // shortcut: Walksnail / msposd `.osd` is a fixed 53x20 grid, so a 60x22
+  // DisplayPort canvas (option 3) clips columns >= 53 and rows >= 20.
   const int rows = std::min(screen.rows(), kGridRows);
   const int cols = std::min(screen.cols(), kGridCols);
   for (int r = 0; r < rows; ++r) {
@@ -245,145 +248,6 @@ void SrtFileWriter::close(bool durable, std::optional<uint32_t> final_elapsed_ms
   f_ = nullptr;
 }
 
-namespace {
-
-std::string fmt_int_srt(double v) {
-  char b[32];
-  double r = std::round(v);
-  if (r == 0.0) r = 0.0;
-  std::snprintf(b, sizeof(b), "%.0f", r);
-  return b;
-}
-
-std::string fmt_one_dp_srt(double v) {
-  char b[32];
-  double s = std::round(v * 10.0) / 10.0;
-  if (s == 0.0) s = 0.0;
-  std::snprintf(b, sizeof(b), "%.1f", s);
-  return b;
-}
-
-std::string join_card_metric(const char* prefix,
-                             const std::vector<std::optional<double>>& vals,
-                             double lo, double hi, const char* unit) {
-  std::string s = prefix;
-  for (size_t i = 0; i < vals.size(); ++i) {
-    if (i > 0) s.push_back('/');
-    if (vals[i] && std::isfinite(*vals[i])) {
-      s += fmt_int_srt(std::clamp(*vals[i], lo, hi));
-    } else {
-      s += "--";
-    }
-  }
-  s += unit;
-  return s;
-}
-
-}  // namespace
-
-std::string format_gs_srt_line(const GsSrtFields& f) {
-  std::string row0;
-  auto append0 = [&](const std::string& tok) {
-    if (tok.empty()) return;
-    if (!row0.empty()) row0.push_back(' ');
-    row0 += tok;
-  };
-  std::string row1;
-  auto append1 = [&](const std::string& tok) {
-    if (tok.empty()) return;
-    if (!row1.empty()) row1.push_back(' ');
-    row1 += tok;
-  };
-
-  // Row 0: Radio / Link
-  if (f.key_mismatch) {
-    append0("CH:KEY?");
-  } else if (f.version_mismatch) {
-    append0("CH:UPD?");
-  } else if (f.channel) {
-    std::string ch = "CH:" + fmt_int_srt(std::clamp(*f.channel, 0, 999));
-    if (f.hopped) ch += "(h)";
-    else if (f.scan_auto) ch += "(a)";
-    append0(ch);
-  }
-
-  if (f.mcs) {
-    const std::string m = fmt_int_srt(std::clamp(*f.mcs, 0, 9));
-    const std::string b = f.bw ? fmt_int_srt(std::clamp(*f.bw, 20, 40)) : "--";
-    append0("MCS:" + m + "/" + b);
-  }
-
-  if (f.air_pct && std::isfinite(*f.air_pct)) {
-    append0("Air:" + fmt_int_srt(std::clamp(*f.air_pct, 0.0, 100.0)) + "%");
-  }
-
-  if (!f.rssi_dbm.empty()) {
-    append0(join_card_metric("RSSI:", f.rssi_dbm, -999.0, 999.0, "dBm"));
-  }
-
-  if (!f.snr_db.empty()) {
-    append0(join_card_metric("SNR:", f.snr_db, -99.0, 999.0, "dB"));
-  }
-
-  if (f.soc_temp_c) {
-    append0("Temp:" + std::to_string(std::clamp(*f.soc_temp_c, 0, 127)) + "C");
-  }
-
-  if (f.uplink_dead) {
-    append0("UL:0%");
-  } else if (f.uplink_pct) {
-    append0("UL:" + std::to_string(std::clamp(*f.uplink_pct, 0, 100)) + "%");
-  }
-
-  // Row 1: Picture / Video
-  if (f.mbps && std::isfinite(*f.mbps)) {
-    append1("Bitrate:" + fmt_one_dp_srt(std::clamp(*f.mbps, 0.0, 999.9)) + "Mbps");
-  }
-
-  if (f.vid_w > 0 && f.vid_h > 0) {
-    append1("Res:" + std::to_string(std::clamp(f.vid_h, 0, 9999)) + "p");
-  }
-
-  if (f.rate_mismatch) {
-    const double src = std::clamp(f.src_hz, 0.0, 999.0);
-    const double pan = std::clamp(f.panel_hz, 0.0, 999.0);
-    std::string txt = fmt_int_srt(src) + "/" + fmt_int_srt(pan);
-    if (std::lround(src) == std::lround(pan)) {
-      const std::string dp = fmt_one_dp_srt(src) + "/" + fmt_int_srt(pan);
-      if (dp.size() <= 7) txt = dp;
-    }
-    append1("FPS:" + txt);
-  } else if (f.fps && std::isfinite(*f.fps)) {
-    append1("FPS:" + fmt_int_srt(std::clamp(*f.fps, 0.0, 999.0)));
-  }
-
-  if (f.jitter_ms && std::isfinite(*f.jitter_ms)) {
-    append1("Jit:" + fmt_one_dp_srt(std::clamp(*f.jitter_ms, 0.0, 999.9)) + "ms");
-  }
-
-  if (f.lat_p50_ms && f.lat_p99_ms) {
-    append1("Delay:" + std::to_string(std::clamp(*f.lat_p50_ms, 0, 999)) + "/" +
-            std::to_string(std::clamp(*f.lat_p99_ms, 0, 999)) + "ms");
-  } else if (f.lat_p99_ms) {
-    append1("Delay:" + std::to_string(std::clamp(*f.lat_p99_ms, 0, 999)) + "ms");
-  }
-
-  if (f.pre_loss_pct || f.post_loss_pct) {
-    const std::string pre = (f.pre_loss_pct && std::isfinite(*f.pre_loss_pct))
-                                ? fmt_one_dp_srt(std::clamp(*f.pre_loss_pct, 0.0, 100.0))
-                                : "--";
-    const std::string post = (f.post_loss_pct && std::isfinite(*f.post_loss_pct))
-                                 ? fmt_one_dp_srt(std::clamp(*f.post_loss_pct, 0.0, 100.0))
-                                 : "--";
-    append1("Loss:" + pre + "/" + post + "%");
-  }
-
-  if (!row0.empty() && !row1.empty()) return row0 + "\n" + row1;
-  if (!row0.empty()) return row0;
-  if (!row1.empty()) return row1;
-  return "No link telemetry";
-}
-
 void RawSidecar::set_fc_variant(const std::array<char, 4>& id) { fc_id_ = id; }
 
 uint32_t RawSidecar::elapsed_ms(uint64_t now_ms) const {
@@ -450,10 +314,15 @@ void RawSidecar::on_srt(const std::string& line, uint64_t now_ms) {
   }
 }
 
-void RawSidecar::sync() {
-  if (!open_) return;
-  if (osd_.is_open()) (void)osd_.sync();
-  if (srt_.is_open()) (void)srt_.sync();
+void RawSidecar::follow(const RawDvr& dvr, uint64_t now_ms) {
+  if (dvr.state() == RawDvr::State::Recording) {
+    if (!open_ || dvr.path() != mp4_path_) {
+      if (open_) close(now_ms, /*durable=*/false);
+      open(dvr.path(), now_ms);
+    }
+  } else if (open_) {
+    close(now_ms, /*durable=*/false);
+  }
 }
 
 void RawSidecar::close(uint64_t now_ms, bool durable) {

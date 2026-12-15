@@ -13,6 +13,8 @@
 
 namespace mabur {
 
+class RawDvr;
+
 // Replaces the extension after the last '.' following the last '/' or '\'
 // (e.g. "record-0001.mp4", ".osd" -> "record-0001.osd"). Appends new_ext if
 // the filename has no extension.
@@ -89,40 +91,6 @@ class SrtFileWriter {
   std::string pending_text_;
 };
 
-// Ground-station link and picture telemetry formatted into the `.srt` cue line.
-struct GsSrtFields {
-  // Row 0 (Radio / Link)
-  std::optional<int> channel;
-  bool scan_auto = false;
-  bool hopped = false;
-  bool key_mismatch = false;
-  bool version_mismatch = false;
-  std::optional<int> mcs;
-  std::optional<int> bw;
-  std::optional<double> air_pct;
-  std::vector<std::optional<double>> rssi_dbm;
-  std::vector<std::optional<double>> snr_db;
-  std::optional<int> soc_temp_c;
-  std::optional<int> uplink_pct;
-  bool uplink_dead = false;
-
-  // Row 1 (Picture / Video)
-  std::optional<double> mbps;
-  int vid_w = 0;
-  int vid_h = 0;
-  std::optional<double> fps;
-  bool rate_mismatch = false;
-  double src_hz = 0.0;
-  double panel_hz = 0.0;
-  std::optional<double> jitter_ms;
-  std::optional<int> lat_p50_ms;
-  std::optional<int> lat_p99_ms;
-  std::optional<double> pre_loss_pct;
-  std::optional<double> post_loss_pct;
-};
-
-std::string format_gs_srt_line(const GsSrtFields& f);
-
 // Coordinates companion `.osd` + `.srt` sidecars alongside a GS raw `.mp4`
 // recording. Caches the latest OSD grid and SRT line while closed so every
 // newly opened or rolled file starts with an immediate t=0 snapshot.
@@ -134,7 +102,7 @@ class RawSidecar {
   void on_osd(int rows, int cols, const uint16_t* cells, uint64_t now_ms);
   void on_osd(const MspScreen& screen, uint64_t now_ms);
   void on_srt(const std::string& line, uint64_t now_ms);
-  void sync();
+  void follow(const RawDvr& dvr, uint64_t now_ms);
   void close(uint64_t now_ms, bool durable = false);
 
   bool is_open() const { return open_; }

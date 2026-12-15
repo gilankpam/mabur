@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "mabur/osd_rec.h"
+#include "mabur/raw_dvr.h"
 #include "mtest.h"
 
 using namespace mabur;
@@ -38,6 +39,39 @@ MspMessage dp_msg(std::vector<uint8_t> payload) {
   m.cmd = MSP_CMD_DISPLAYPORT;
   m.payload = std::move(payload);
   return m;
+}
+
+void append_nal(std::vector<uint8_t>& au, std::initializer_list<uint8_t> bytes) {
+  au.insert(au.end(), {0, 0, 0, 1});
+  au.insert(au.end(), bytes);
+}
+
+std::vector<uint8_t> test_idr_au_720(uint8_t tag) {
+  std::vector<uint8_t> au;
+  append_nal(au, {0x40, 0x01, 0x0c, 0x01, 0xff, 0xff});
+  au.insert(au.end(), {0, 0, 1});
+  const uint8_t sps[] = {0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00,
+                         0x03, 0x00, 0x00, 0x03, 0x00, 0x78, 0xa0, 0x02, 0x80, 0x80, 0x2d, 0x16,
+                         0x59, 0x59, 0xa4, 0x93, 0x2b, 0xc0, 0x5a, 0x02, 0x00, 0x00, 0x03, 0x00,
+                         0x02, 0x00, 0x00, 0x03, 0x00, 0x78, 0x10};
+  au.insert(au.end(), std::begin(sps), std::end(sps));
+  append_nal(au, {0x44, 0x01, 0xc1, 0x72});
+  append_nal(au, {0x26, 0x01, tag, tag});
+  return au;
+}
+
+std::vector<uint8_t> test_idr_au_1080(uint8_t tag) {
+  std::vector<uint8_t> au;
+  append_nal(au, {0x40, 0x01, 0x0c, 0x01, 0xff, 0xff});
+  au.insert(au.end(), {0, 0, 1});
+  const uint8_t sps[] = {0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00,
+                         0x03, 0x00, 0x00, 0x03, 0x00, 0x7b, 0xa0, 0x03, 0xc0, 0x80, 0x10, 0xe5,
+                         0x96, 0x56, 0x69, 0x24, 0xca, 0xf0, 0x16, 0x80, 0x80, 0x00, 0x00, 0x03,
+                         0x00, 0x80, 0x00, 0x00, 0x1e, 0x04};
+  au.insert(au.end(), std::begin(sps), std::end(sps));
+  append_nal(au, {0x44, 0x01, 0xc1, 0x72});
+  append_nal(au, {0x26, 0x01, tag, tag});
+  return au;
 }
 
 }  // namespace
@@ -103,63 +137,71 @@ TEST(srt_file_writer_formats_cues_and_flushes_pending_on_close) {
   CHECK(txt == want);
 }
 
-TEST(gs_srt_formatter_builds_clean_line) {
-  GsSrtFields f;
-  f.channel = 149;
-  f.mcs = 5;
-  f.bw = 40;
-  f.air_pct = 62.0;
-  f.rssi_dbm = {-70.0, -72.0};
-  f.snr_db = {22.0, 20.0};
-  f.soc_temp_c = 41;
-  f.uplink_pct = 95;
-  f.mbps = 8.1;
-  f.vid_w = 1280;
-  f.vid_h = 720;
-  f.fps = 60.0;
-  f.jitter_ms = 5.2;
-  f.lat_p50_ms = 45;
-  f.lat_p99_ms = 78;
-  f.pre_loss_pct = 0.3;
-  f.post_loss_pct = 0.0;
-  CHECK(format_gs_srt_line(f) ==
-        "CH:149 MCS:5/40 Air:62% RSSI:-70/-72dBm SNR:22/20dB Temp:41C UL:95%\n"
-        "Bitrate:8.1Mbps Res:720p FPS:60 Jit:5.2ms Delay:45/78ms Loss:0.3/0.0%");
+TEST(raw_sidecar_follows_raw_dvr_start_roll_and_error) {
+  const std::string mp4_a = scratch("follow_a.mp4");
+  const std::string mp4_b = scratch("follow_b.mp4");
+  std::remove(mp4_a.c_str());
+  std::remove(mp4_b.c_str());
+  std::remove(replace_file_ext(mp4_a, ".osd").c_str());
+  std::remove(replace_file_ext(mp4_a, ".srt").c_str());
+  std::remove(replace_file_ext(mp4_b, ".osd").c_str());
+  std::remove(replace_file_ext(mp4_b, ".srt").c_str());
 
-  GsSrtFields flags;
-  flags.channel = 144;
-  flags.scan_auto = true;
-  flags.mcs = 4;
-  flags.rssi_dbm = {-0.2, std::nullopt};
-  flags.snr_db = {std::nullopt, 18.0};
-  flags.uplink_pct = 90;
-  flags.uplink_dead = true;
-  flags.rate_mismatch = true;
-  flags.src_hz = 59.7;
-  flags.panel_hz = 60.0;
-  CHECK(format_gs_srt_line(flags) ==
-        "CH:144(a) MCS:4/-- RSSI:0/--dBm SNR:--/18dB UL:0%\n"
-        "FPS:59.7/60");
+  RawDvr dvr;
+  int next_calls = 0;
+  dvr.set_next_sink([&](std::string* name) -> std::unique_ptr<DvrSink> {
+    ++next_calls;
+    if (next_calls == 1) {
+      *name = mp4_b;
+      return open_file_sink(mp4_b);
+    }
+    return nullptr;  // fail the second roll to drive Error
+  });
 
-  GsSrtFields hop;
-  hop.channel = 149;
-  hop.scan_auto = true;
-  hop.hopped = true;
-  CHECK(format_gs_srt_line(hop) == "CH:149(h)");
+  RawSidecar sc;
+  std::vector<uint16_t> grid(18 * 50, 0);
+  grid[1 * 50 + 2] = 'A';
+  sc.on_osd(18, 50, grid.data(), 50);
+  sc.on_srt("ch:149", 50);
 
-  GsSrtFields keyBad;
-  keyBad.channel = 149;
-  keyBad.key_mismatch = true;
-  keyBad.version_mismatch = true;
-  CHECK(format_gs_srt_line(keyBad) == "CH:KEY?");
+  // Armed (WaitSync): sidecar stays closed until the first IRAP opens the MP4.
+  dvr.start(mp4_a, 0, 0);
+  sc.follow(dvr, 100);
+  CHECK(!sc.is_open());
 
-  GsSrtFields verBad;
-  verBad.channel = 149;
-  verBad.version_mismatch = true;
-  CHECK(format_gs_srt_line(verBad) == "CH:UPD?");
+  const auto au720 = test_idr_au_720(1);
+  dvr.feed(au720.data(), au720.size(), 0, true);
+  REQUIRE(dvr.state() == RawDvr::State::Recording);
+  sc.follow(dvr, 1000);
+  CHECK(sc.is_open());
+  CHECK(sc.mp4_path() == mp4_a);
 
-  GsSrtFields empty;
-  CHECK(format_gs_srt_line(empty) == "No link telemetry");
+  // Resolution change triggers roll to mp4_b; follow() closes mp4_a and opens mp4_b.
+  grid[1 * 50 + 3] = 'B';
+  sc.on_osd(18, 50, grid.data(), 1500);
+  sc.on_srt("ch:144", 1500);
+  const auto au1080 = test_idr_au_1080(2);
+  dvr.feed(au1080.data(), au1080.size(), 33333, true);
+  REQUIRE(dvr.state() == RawDvr::State::Recording);
+  sc.follow(dvr, 2000);
+  CHECK(sc.is_open());
+  CHECK(sc.mp4_path() == mp4_b);
+
+  // Second roll failure puts dvr into Error; follow() seals mp4_b sidecars.
+  dvr.feed(au720.data(), au720.size(), 66666, true);
+  REQUIRE(dvr.state() == RawDvr::State::Error);
+  sc.follow(dvr, 3000);
+  CHECK(!sc.is_open());
+  dvr.stop();
+
+  const auto osd_a = read_bytes(replace_file_ext(mp4_a, ".osd"));
+  const auto osd_b = read_bytes(replace_file_ext(mp4_b, ".osd"));
+  REQUIRE(osd_a.size() >= OsdFileWriter::kHeaderBytes + 2 * OsdFileWriter::kFrameBytes);
+  REQUIRE(osd_b.size() >= OsdFileWriter::kHeaderBytes + 2 * OsdFileWriter::kFrameBytes);
+  CHECK(u16_le(osd_a, OsdFileWriter::kHeaderBytes + 4 + (1 * 53 + 2) * 2) == 'A');
+  CHECK(u16_le(osd_b, OsdFileWriter::kHeaderBytes + 4 + (1 * 53 + 3) * 2) == 'B');
+  CHECK(read_text(replace_file_ext(mp4_a, ".srt")).find("ch:149") != std::string::npos);
+  CHECK(read_text(replace_file_ext(mp4_b, ".srt")).find("ch:144") != std::string::npos);
 }
 
 TEST(raw_sidecar_caches_before_open_and_handles_rolls) {

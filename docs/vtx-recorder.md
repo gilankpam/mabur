@@ -66,7 +66,9 @@ file at 3.9 GB (FAT32 limits a file to 4 GiB), and a writer queue of
 64 AUs (about 1.07 s at 60 fps). Files are named `record-NNNN.mp4` in
 `dir`, using the GS DVR's namer, alongside a Walksnail/`msposd`-compatible
 `record-NNNN.osd` sidecar containing the FC DisplayPort canvas updates
-(synced with each 1 s fragment and rotated together with the MP4). `maburd` never deletes a file. This
+(synced with each 1 s fragment and rotated together with the MP4; fixed
+53x20 grid, so a 60x22 DisplayPort canvas clips columns 53-59 and rows
+20-21). `maburd` never deletes a file. This
 channel's GOP is its own compiled-in 1 s, independent of `venc.gop_s` on
 the link channel: the onboard recording keeps a periodic keyframe even
 with the link's demand refresh running no periodic refresh of its own
