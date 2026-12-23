@@ -1,6 +1,7 @@
 #include "mtest.h"
 #include "mabur/msp_dp.h"
 #include "mabur/msp_status.h"
+#include <string>
 #include <vector>
 using namespace mabur;
 
@@ -33,6 +34,28 @@ TEST(status_request_is_the_six_byte_msp_v1_frame) {
   msp_append_status_request(out);
   const std::vector<uint8_t> want = {0x24, 0x4D, 0x3C, 0x00, 0x65, 0x65};
   CHECK(out == want);
+}
+
+TEST(fc_variant_request_and_reply) {
+  std::vector<uint8_t> req;
+  msp_append_fc_variant_request(req);
+  const std::vector<uint8_t> want = {0x24, 0x4D, 0x3C, 0x00, 0x02, 0x02};
+  CHECK(req == want);
+
+  MspParser parser;
+  auto reply = msp_reply(2, {'I', 'N', 'A', 'V'});
+  auto msgs = parser.feed(reply.data(), reply.size());
+  REQUIRE(msgs.size() == 1);
+  auto v = msp_fc_variant(msgs[0]);
+  REQUIRE(v.has_value());
+  CHECK((std::string(v->data(), 4) == "INAV"));
+
+  MspMessage bad;
+  bad.cmd = 2;
+  bad.payload = {'B', 'T', 'F'};
+  CHECK(!msp_fc_variant(bad).has_value());
+  bad.payload = {'B', '\0', 'F', 'L'};
+  CHECK(!msp_fc_variant(bad).has_value());
 }
 
 TEST(status_reply_decodes_boxarm_bit0) {

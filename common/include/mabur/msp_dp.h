@@ -57,6 +57,8 @@ class MspScreen {
   uint16_t cell(int r, int c) const {
     return buf_[static_cast<size_t>(r) * static_cast<size_t>(cols_) + c];
   }
+  // The whole grid, row-major, rows() * cols() cells.
+  const std::vector<uint16_t>& cells() const { return buf_; }
 
  private:
   void set_canvas(uint8_t hd_option);

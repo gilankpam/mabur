@@ -39,6 +39,19 @@ TEST(rate_gate_limits_forwards) {
   CHECK(src.snapshots_sent() == 2);
 }
 
+// The onboard recorder wants every screen the FC draws, not the radio's rate.
+TEST(screen_hook_sees_screens_the_rate_gate_drops) {
+  MspSourceCfg cfg;               // 1 Hz
+  MspSource src(cfg, [](const uint8_t*, size_t) {});
+  int screens = 0;
+  src.set_screen_hook([&](const MspScreen&, uint64_t) { ++screens; });
+  auto blob = screen_blob("ABC");
+  src.on_serial_bytes(blob.data(), blob.size(), 1000);
+  src.on_serial_bytes(blob.data(), blob.size(), 1200);
+  CHECK(screens == 2);
+  CHECK(src.snapshots_sent() == 1);
+}
+
 TEST(emitted_bodies_are_msp_stream) {
   MspSourceCfg cfg;
   std::vector<std::vector<uint8_t>> bodies;
