@@ -68,7 +68,6 @@ OsdFileWriter::~OsdFileWriter() { close(false); }
 
 bool OsdFileWriter::open(const std::string& path, const char fc_id[4]) {
   close(false);
-  path_ = path;
   ok_ = true;
   frames_ = 0;
   last_time_ms_ = 0;
@@ -92,28 +91,13 @@ bool OsdFileWriter::open(const std::string& path, const char fc_id[4]) {
   return true;
 }
 
-bool OsdFileWriter::write_frame(uint32_t elapsed_ms, const MspScreen& screen) {
-  if (!f_ || !ok_) return false;
-  std::array<uint16_t, kGridCells> grid{};
-  // shortcut: Walksnail / msposd `.osd` is a fixed 53x20 grid, so a 60x22
-  // DisplayPort canvas (option 3) clips columns >= 53 and rows >= 20.
-  const int rows = std::min(screen.rows(), kGridRows);
-  const int cols = std::min(screen.cols(), kGridCols);
-  for (int r = 0; r < rows; ++r) {
-    for (int c = 0; c < cols; ++c) {
-      grid[static_cast<size_t>(r) * kGridCols + static_cast<size_t>(c)] =
-          normalize_cell(screen.cell(r, c));
-    }
-  }
-  const uint32_t t = std::max(elapsed_ms, last_time_ms_);
-  return write_raw_frame(t, grid);
-}
-
 bool OsdFileWriter::write_frame(uint32_t elapsed_ms, int rows, int cols,
                                 const uint16_t* cells) {
   if (!f_ || !ok_) return false;
   std::array<uint16_t, kGridCells> grid{};
   if (cells && rows > 0 && cols > 0) {
+    // shortcut: Walksnail / msposd `.osd` is a fixed 53x20 grid, so a 60x22
+    // DisplayPort canvas (option 3) clips columns >= 53 and rows >= 20.
     const int copy_r = std::min(rows, kGridRows);
     const int copy_c = std::min(cols, kGridCols);
     for (int r = 0; r < copy_r; ++r) {
@@ -174,11 +158,10 @@ void OsdFileWriter::close(bool durable, std::optional<uint32_t> final_elapsed_ms
   f_ = nullptr;
 }
 
-SrtFileWriter::~SrtFileWriter() { close(false); }
+SrtFileWriter::~SrtFileWriter() { close(); }
 
 bool SrtFileWriter::open(const std::string& path) {
-  close(false);
-  path_ = path;
+  close();
   ok_ = true;
   cues_ = 0;
   has_pending_ = false;
@@ -226,16 +209,7 @@ bool SrtFileWriter::write_cue(uint32_t start_ms, uint32_t end_ms, const std::str
   return true;
 }
 
-bool SrtFileWriter::sync() {
-  if (!f_ || !ok_) return false;
-  if (!sync_file(f_)) {
-    ok_ = false;
-    return false;
-  }
-  return true;
-}
-
-void SrtFileWriter::close(bool durable, std::optional<uint32_t> final_elapsed_ms) {
+void SrtFileWriter::close(std::optional<uint32_t> final_elapsed_ms) {
   if (!f_) return;
   if (ok_ && has_pending_) {
     const uint32_t end_ms =
@@ -243,12 +217,9 @@ void SrtFileWriter::close(bool durable, std::optional<uint32_t> final_elapsed_ms
     (void)write_cue(pending_start_ms_, end_ms, pending_text_);
     has_pending_ = false;
   }
-  if (ok_ && durable) (void)sync();
   std::fclose(f_);
   f_ = nullptr;
 }
-
-void RawSidecar::set_fc_variant(const std::array<char, 4>& id) { fc_id_ = id; }
 
 uint32_t RawSidecar::elapsed_ms(uint64_t now_ms) const {
   if (now_ms <= t0_ms_) return 0;
@@ -257,13 +228,13 @@ uint32_t RawSidecar::elapsed_ms(uint64_t now_ms) const {
 }
 
 void RawSidecar::open(const std::string& mp4_path, uint64_t t0_ms) {
-  close(t0_ms, false);
+  close(t0_ms);
   if (mp4_path.empty()) return;
   mp4_path_ = mp4_path;
   t0_ms_ = t0_ms;
   open_ = true;
 
-  if (osd_.open(replace_file_ext(mp4_path, ".osd"), fc_id_.data())) {
+  if (osd_.open(replace_file_ext(mp4_path, ".osd"))) {
     if (have_osd_) {
       (void)osd_.write_frame(0, cached_rows_, cached_cols_, cached_cells_.data());
     } else {
@@ -290,21 +261,7 @@ void RawSidecar::on_osd(int rows, int cols, const uint16_t* cells, uint64_t now_
 }
 
 void RawSidecar::on_osd(const MspScreen& screen, uint64_t now_ms) {
-  const int rows = screen.rows();
-  const int cols = screen.cols();
-  have_osd_ = true;
-  cached_rows_ = rows;
-  cached_cols_ = cols;
-  cached_cells_.resize(static_cast<size_t>(rows) * static_cast<size_t>(cols));
-  for (int r = 0; r < rows; ++r) {
-    for (int c = 0; c < cols; ++c) {
-      cached_cells_[static_cast<size_t>(r) * static_cast<size_t>(cols) + static_cast<size_t>(c)] =
-          screen.cell(r, c);
-    }
-  }
-  if (open_ && osd_.is_open()) {
-    (void)osd_.write_frame(elapsed_ms(now_ms), screen);
-  }
+  on_osd(screen.rows(), screen.cols(), screen.cells().data(), now_ms);
 }
 
 void RawSidecar::on_srt(const std::string& line, uint64_t now_ms) {
@@ -317,19 +274,19 @@ void RawSidecar::on_srt(const std::string& line, uint64_t now_ms) {
 void RawSidecar::follow(const RawDvr& dvr, uint64_t now_ms) {
   if (dvr.state() == RawDvr::State::Recording) {
     if (!open_ || dvr.path() != mp4_path_) {
-      if (open_) close(now_ms, /*durable=*/false);
+      if (open_) close(now_ms);
       open(dvr.path(), now_ms);
     }
   } else if (open_) {
-    close(now_ms, /*durable=*/false);
+    close(now_ms);
   }
 }
 
-void RawSidecar::close(uint64_t now_ms, bool durable) {
+void RawSidecar::close(uint64_t now_ms) {
   if (!open_) return;
   const uint32_t end_ms = elapsed_ms(now_ms);
-  if (osd_.is_open()) osd_.close(durable, end_ms);
-  if (srt_.is_open()) srt_.close(durable, end_ms);
+  if (osd_.is_open()) osd_.close(/*durable=*/false, end_ms);
+  if (srt_.is_open()) srt_.close(end_ms);
   open_ = false;
   mp4_path_.clear();
 }

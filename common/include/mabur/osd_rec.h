@@ -40,21 +40,16 @@ class OsdFileWriter {
   OsdFileWriter& operator=(const OsdFileWriter&) = delete;
 
   bool open(const std::string& path, const char fc_id[4] = "BTFL");
-  bool write_frame(uint32_t elapsed_ms, const MspScreen& screen);
   bool write_frame(uint32_t elapsed_ms, int rows, int cols, const uint16_t* cells);
   bool sync();
   void close(bool durable = false, std::optional<uint32_t> final_elapsed_ms = std::nullopt);
 
   bool is_open() const { return f_ != nullptr; }
-  bool ok() const { return ok_; }
-  uint64_t frames() const { return frames_; }
-  const std::string& path() const { return path_; }
 
  private:
   bool write_raw_frame(uint32_t time_ms, const std::array<uint16_t, kGridCells>& grid);
 
   std::FILE* f_ = nullptr;
-  std::string path_;
   bool ok_ = true;
   uint64_t frames_ = 0;
   uint32_t last_time_ms_ = 0;
@@ -71,19 +66,14 @@ class SrtFileWriter {
 
   bool open(const std::string& path);
   bool update(uint32_t elapsed_ms, const std::string& text);
-  bool sync();
-  void close(bool durable = false, std::optional<uint32_t> final_elapsed_ms = std::nullopt);
+  void close(std::optional<uint32_t> final_elapsed_ms = std::nullopt);
 
   bool is_open() const { return f_ != nullptr; }
-  bool ok() const { return ok_; }
-  uint32_t cues() const { return cues_; }
-  const std::string& path() const { return path_; }
 
  private:
   bool write_cue(uint32_t start_ms, uint32_t end_ms, const std::string& text);
 
   std::FILE* f_ = nullptr;
-  std::string path_;
   bool ok_ = true;
   uint32_t cues_ = 0;
   bool has_pending_ = false;
@@ -96,14 +86,12 @@ class SrtFileWriter {
 // newly opened or rolled file starts with an immediate t=0 snapshot.
 class RawSidecar {
  public:
-  void set_fc_variant(const std::array<char, 4>& id);
-
   void open(const std::string& mp4_path, uint64_t t0_ms);
   void on_osd(int rows, int cols, const uint16_t* cells, uint64_t now_ms);
   void on_osd(const MspScreen& screen, uint64_t now_ms);
   void on_srt(const std::string& line, uint64_t now_ms);
   void follow(const RawDvr& dvr, uint64_t now_ms);
-  void close(uint64_t now_ms, bool durable = false);
+  void close(uint64_t now_ms);
 
   bool is_open() const { return open_; }
   const std::string& mp4_path() const { return mp4_path_; }
@@ -111,7 +99,6 @@ class RawSidecar {
  private:
   uint32_t elapsed_ms(uint64_t now_ms) const;
 
-  std::array<char, 4> fc_id_ = {'B', 'T', 'F', 'L'};
   bool open_ = false;
   std::string mp4_path_;
   uint64_t t0_ms_ = 0;

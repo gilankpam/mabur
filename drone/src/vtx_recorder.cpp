@@ -137,13 +137,7 @@ void VtxRecorder::on_osd_screen(const MspScreen& screen, uint64_t mono_ms) {
   frame.mono_ms = mono_ms;
   frame.rows = screen.rows();
   frame.cols = screen.cols();
-  frame.cells.resize(static_cast<size_t>(frame.rows) * static_cast<size_t>(frame.cols));
-  for (int r = 0; r < frame.rows; ++r) {
-    for (int c = 0; c < frame.cols; ++c) {
-      frame.cells[static_cast<size_t>(r) * static_cast<size_t>(frame.cols) +
-                  static_cast<size_t>(c)] = screen.cell(r, c);
-    }
-  }
+  frame.cells = screen.cells();
   bool notify = false;
   {
     std::lock_guard<std::mutex> lk(mx_);
@@ -209,14 +203,7 @@ bool VtxRecorder::service(int wait_ms) {
     if (!running_) break;
     write_au(a);
   }
-  if (running_ && file_open_ && osd_writer_.is_open()) {
-    for (const OsdFrame& f : osd_batch) {
-      if (f.mono_ms < file_open_mono_ms_) continue;
-      const uint32_t elapsed = static_cast<uint32_t>(
-          std::min<uint64_t>(f.mono_ms - file_open_mono_ms_, 0xFFFFFFFFull));
-      (void)osd_writer_.write_frame(elapsed, f.rows, f.cols, f.cells.data());
-    }
-  }
+  write_osd_frames(osd_batch);
   return idr || !batch.empty() || !osd_batch.empty();
 }
 
@@ -290,14 +277,7 @@ void VtxRecorder::do_stop() {
   }
   if (!running_) return;  // write_au() failed: fail() already reported it
   if (file_open_) {
-    if (osd_writer_.is_open()) {
-      for (const OsdFrame& f : osd_rest) {
-        if (f.mono_ms < file_open_mono_ms_) continue;
-        const uint32_t elapsed = static_cast<uint32_t>(
-            std::min<uint64_t>(f.mono_ms - file_open_mono_ms_, 0xFFFFFFFFull));
-        (void)osd_writer_.write_frame(elapsed, f.rows, f.cols, f.cells.data());
-      }
-    }
+    write_osd_frames(osd_rest);
     close_osd_sidecar(/*durable=*/true);
     mux_.close(/*durable=*/true);
     file_open_ = false;
@@ -332,8 +312,17 @@ void VtxRecorder::fail(RecErr e) {
   set_status(RecState::Error, e);
 }
 
-uint32_t VtxRecorder::video_elapsed_ms() const {
-  return static_cast<uint32_t>(std::min<uint64_t>(video_elapsed_us_ / 1000, 0xFFFFFFFFull));
+uint32_t VtxRecorder::file_elapsed_ms(uint64_t mono_ms) const {
+  return static_cast<uint32_t>(
+      std::min<uint64_t>(mono_ms - file_open_mono_ms_, 0xFFFFFFFFull));
+}
+
+void VtxRecorder::write_osd_frames(const std::deque<OsdFrame>& frames) {
+  if (!osd_writer_.is_open()) return;  // open only while a file is
+  for (const OsdFrame& f : frames) {
+    if (f.mono_ms < file_open_mono_ms_) continue;
+    (void)osd_writer_.write_frame(file_elapsed_ms(f.mono_ms), f.rows, f.cols, f.cells.data());
+  }
 }
 
 void VtxRecorder::open_osd_sidecar() {
@@ -364,7 +353,7 @@ void VtxRecorder::open_osd_sidecar() {
 
 void VtxRecorder::close_osd_sidecar(bool durable) {
   if (!osd_writer_.is_open()) return;
-  osd_writer_.close(durable, video_elapsed_ms());
+  osd_writer_.close(durable, file_elapsed_ms(now_ms()));
 }
 
 void VtxRecorder::write_au(Au& a) {
@@ -388,17 +377,10 @@ void VtxRecorder::write_au(Au& a) {
     file_open_ = true;
     last_frag_ = 0;
     ++files_;
-    file_open_mono_ms_ = now_ms ? now_ms() : steady_now_ms();
-    has_video_pts_ = true;
-    last_video_pts_ = a.pts;
-    video_elapsed_us_ = 0;
+    file_open_mono_ms_ = now_ms();
     open_osd_sidecar();
     set_status(RecState::Recording, RecErr::None);
     std::fprintf(stderr, "maburd rec: recording -> %s\n", path_.c_str());
-  } else if (has_video_pts_) {
-    const uint32_t d = a.pts - last_video_pts_;
-    video_elapsed_us_ += static_cast<uint64_t>(d);
-    last_video_pts_ = a.pts;
   }
   if (a.prefixed) mux_.write_sample_prefixed(std::move(a.data), a.pts, a.key);
   else mux_.write_sample(a.data.data(), a.data.size(), a.pts, a.key);

@@ -100,6 +100,17 @@ void tkhd_size(const std::string& path, uint32_t* w, uint32_t* h) {
   }
 }
 
+std::vector<uint8_t> read_file(const std::string& path) {
+  std::ifstream f(path, std::ios::binary);
+  return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+// Timestamp (u32 LE) of `.osd` frame i.
+uint32_t osd_frame_ms(const std::vector<uint8_t>& b, size_t i) {
+  const size_t at = OsdFileWriter::kHeaderBytes + i * OsdFileWriter::kFrameBytes;
+  return b[at] | (uint32_t(b[at + 1]) << 8) | (uint32_t(b[at + 2]) << 16) | (uint32_t(b[at + 3]) << 24);
+}
+
 }  // namespace
 
 TEST(rec_status_packing) {
@@ -204,21 +215,35 @@ TEST(rotation_opens_the_next_file_on_the_next_key) {
   Tree t;
   FakeChannel ch;
   RecorderLimits lim;
-  lim.rotate_bytes = 1;            // every written AU crosses the threshold
+  lim.rotate_bytes = 4000;         // the first file's big key AU crosses it, the second's does not
   VtxRecorder r(t.cfg(), ch, 1920, 1080, t.paths, lim);
+  uint64_t fake_now_ms = 1000;
+  r.now_ms = [&] { return fake_now_ms; };
   r.request(true);
   r.service(0);
-  feed(r, key_au(), 1000, true);
-  r.service(0);                    // file 1 opened, written, rotated
-  feed(r, p_au(), 17667, false);   // skipped: rotation re-armed need_key
-  feed(r, key_au(), 34334, true);
-  r.service(0);                    // file 2
+  feed(r, cat({key_au(), std::vector<uint8_t>(5000, 0xAA)}), 1000, true);
+  feed(r, p_au(), 1101000, false);  // past fragment_ms: the big fragment is written
+  r.service(0);                     // file 1 opened, written, rotated
+  feed(r, p_au(), 1117667, false);  // skipped: rotation re-armed need_key
+  feed(r, key_au(), 1134334, true);
+  fake_now_ms = 5000;
+  r.service(0);                     // file 2
   CHECK(r.files() == 2);
   CHECK(fs::exists(t.dir + "/record-0000.mp4"));
   CHECK(fs::exists(t.dir + "/record-0000.osd"));
   CHECK(fs::exists(t.dir + "/record-0001.mp4"));
-  CHECK(fs::exists(t.dir + "/record-0001.osd"));
   CHECK(ch.idrs >= 1);
+
+  // The second file's OSD clock starts at the second file, not the first.
+  r.on_osd_screen(MspScreen{}, 5300);
+  fake_now_ms = 5500;
+  r.request(false);
+  r.service(0);
+  const auto osd = read_file(t.dir + "/record-0001.osd");
+  REQUIRE(osd.size() == OsdFileWriter::kHeaderBytes + 3 * OsdFileWriter::kFrameBytes);
+  CHECK(osd_frame_ms(osd, 0) == 0u);
+  CHECK(osd_frame_ms(osd, 1) == 300u);
+  CHECK(osd_frame_ms(osd, 2) == 500u);  // the closing frame, at the stop
 }
 
 TEST(write_error_stops_with_write_error) {
@@ -403,12 +428,10 @@ TEST(set_config_enables_and_disables_the_next_start) {
   CHECK(ch.starts == 1);
 }
 
-TEST(records_companion_osd_file_and_rotates_alongside_mp4) {
+TEST(records_companion_osd_file_from_cached_and_live_screens) {
   Tree t;
   FakeChannel ch;
-  RecorderLimits lim;
-  lim.rotate_bytes = 50000;
-  VtxRecorder r(t.cfg(), ch, 1920, 1080, t.paths, lim);
+  VtxRecorder r(t.cfg(), ch, 1920, 1080, t.paths);
   uint64_t fake_now_ms = 1000;
   r.now_ms = [&] { return fake_now_ms; };
   r.set_fc_variant({'B', 'T', 'F', 'L'});
@@ -442,20 +465,14 @@ TEST(records_companion_osd_file_and_rotates_alongside_mp4) {
   r.request(false);
   r.service(0);
 
-  std::ifstream fo(t.dir + "/record-0000.osd", std::ios::binary);
-  const std::vector<uint8_t> osd((std::istreambuf_iterator<char>(fo)),
-                                 std::istreambuf_iterator<char>());
+  const auto osd = read_file(t.dir + "/record-0000.osd");
   REQUIRE(osd.size() == OsdFileWriter::kHeaderBytes + 2 * OsdFileWriter::kFrameBytes);
   CHECK((std::string(osd.begin(), osd.begin() + 4) == "BTFL"));
   const size_t f0 = OsdFileWriter::kHeaderBytes;
   const size_t f1 = f0 + OsdFileWriter::kFrameBytes;
   CHECK(osd[f0 + 4 + (1 * 53 + 5) * 2] == '1');
   CHECK(osd[f1 + 4 + (1 * 53 + 5) * 2] == '2');
-  const uint32_t t1 = static_cast<uint32_t>(osd[f1]) |
-                      (static_cast<uint32_t>(osd[f1 + 1]) << 8) |
-                      (static_cast<uint32_t>(osd[f1 + 2]) << 16) |
-                      (static_cast<uint32_t>(osd[f1 + 3]) << 24);
-  CHECK(t1 == 250u);
+  CHECK(osd_frame_ms(osd, 1) == 250u);
 }
 
 MTEST_MAIN

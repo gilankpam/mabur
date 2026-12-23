@@ -97,7 +97,7 @@ TEST(osd_file_writer_header_grid_layout_and_min_two_frames) {
 
   OsdFileWriter w;
   REQUIRE(w.open(p, "INAV"));
-  REQUIRE(w.write_frame(0, scr));
+  REQUIRE(w.write_frame(0, scr.rows(), scr.cols(), scr.cells().data()));
   w.close(true, 1500);
 
   const auto bytes = read_bytes(p);
@@ -127,7 +127,7 @@ TEST(srt_file_writer_formats_cues_and_flushes_pending_on_close) {
   CHECK(srt.update(500, "CH:149 MCS:5/40"));   // unchanged < 1000 ms: coalesce
   CHECK(srt.update(1000, "CH:149 MCS:5/40"));  // >= 1000 ms: flush cue 1
   CHECK(srt.update(1250, "CH:149 MCS:4/40"));  // changed: flush cue 2
-  srt.close(true, 2500);
+  srt.close(2500);
 
   const std::string txt = read_text(p);
   const std::string want =
@@ -222,7 +222,7 @@ TEST(raw_sidecar_caches_before_open_and_handles_rolls) {
   grid[2 * 50 + 4] = 'F';
   sc.on_osd(18, 50, grid.data(), 1500);
   sc.on_srt("CH:64 MCS:5/20", 1600);
-  sc.close(2000, true);
+  sc.close(2000);
 
   const auto osd_a = read_bytes(replace_file_ext(mp4_a, ".osd"));
   REQUIRE(osd_a.size() == OsdFileWriter::kHeaderBytes + 3 * OsdFileWriter::kFrameBytes);
@@ -237,7 +237,7 @@ TEST(raw_sidecar_caches_before_open_and_handles_rolls) {
   CHECK(srt_a.find("CH:64 MCS:5/20") != std::string::npos);
 
   sc.open(mp4_b, 2000);
-  sc.close(2500, true);
+  sc.close(2500);
   const auto osd_b = read_bytes(replace_file_ext(mp4_b, ".osd"));
   REQUIRE(osd_b.size() == OsdFileWriter::kHeaderBytes + 2 * OsdFileWriter::kFrameBytes);
   CHECK(u16_le(osd_b, OsdFileWriter::kHeaderBytes + 4 + (2 * 53 + 4) * 2) == 'F');

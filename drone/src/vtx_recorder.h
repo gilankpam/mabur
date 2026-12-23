@@ -110,7 +110,7 @@ class VtxRecorder {
 
   // Mints the next file path; default DvrNamer::next(dir) (record-NNNN.mp4).
   std::function<std::string(const std::string& dir)> mint;
-  // Monotonic millisecond clock used to anchor `.osd` open time.
+  // Monotonic millisecond clock used for the `.osd` open and close times.
   std::function<uint64_t()> now_ms;
 
  private:
@@ -134,7 +134,8 @@ class VtxRecorder {
   void write_au(Au& a);  // moves a.data into the muxer
   void open_osd_sidecar();
   void close_osd_sidecar(bool durable);
-  uint32_t video_elapsed_ms() const;
+  void write_osd_frames(const std::deque<OsdFrame>& frames);
+  uint32_t file_elapsed_ms(uint64_t mono_ms) const;  // mono_ms >= file_open_mono_ms_
   void set_status(RecState s, RecErr e) {
     status_.store(pack_rec_status(s, e), std::memory_order_relaxed);
   }
@@ -169,9 +170,6 @@ class VtxRecorder {
   OsdFileWriter osd_writer_;
   bool osd_warned_ = false;
   uint64_t file_open_mono_ms_ = 0;
-  bool has_video_pts_ = false;
-  uint32_t last_video_pts_ = 0;
-  uint64_t video_elapsed_us_ = 0;
   HevcParams params_;
   uint64_t last_frag_ = 0;
   uint64_t files_ = 0;
