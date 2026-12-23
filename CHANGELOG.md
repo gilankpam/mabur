@@ -7,6 +7,35 @@ release: keep them short, `- ` bullets, no blank line inside the block. Use
 `###` headings inside a section. Releases before this file:
 https://github.com/gilankpam/mabur/releases
 
+## v0.4.1
+
+A patch release: the onboard recorder saves the flight controller's OSD
+beside the video. Drop-in for any GS v0.4.x.
+
+### Highlights
+
+- **OSD file with each SD card recording.** Every `record-NNNN.mp4` gets a
+  `record-NNNN.osd`: the FC's DisplayPort screens in the Walksnail /
+  `msposd` format, for players and overlay tools that read it. (#160,
+  thanks @Lupinixx)
+  - Needs `msp.enable` on; without FC screens the file is blank.
+  - The header carries the FC's firmware (Betaflight, INAV, ArduPilot).
+
+### Known limits
+
+- The format is a fixed 53x20 grid: on a 60x22 OSD canvas, columns 53-59
+  and rows 20-21 are cut.
+
+### Upgrading
+
+- From the goggles: Firmware › Drone.
+- Release files now carry the version in their name only. A plain
+  `sysupgrade` on the drone finds no image and stops before writing; use the
+  goggles, or `sysupgrade --url=` with the versioned file. (#158)
+
+**Changes**
+- SD recordings get an .osd file with the FC's OSD
+
 ## v0.4.0
 
 A minor release: the GS now sets the drone's radio width. **Contract
