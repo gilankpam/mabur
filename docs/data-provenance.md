@@ -198,6 +198,9 @@ Chronological; each line names the section below that carries the detail.
 - 2026-11-28 — walls from two probes and a PA fit: `maburwalls 2`, the
   wall floor is a predicted point, `floor too high` no longer produced
   (see "2026-11-28 — walls from two probes: maburwalls 2").
+- 2026-12-29 — 1, 2 or 4 FEC blocks per packet, RC_VERSION 21: block and
+  symbol counts drop 4x at the default (see "2026-12-29 — FEC block size
+  follows the drone: RC_VERSION 21").
 
 ## 2026-09-23 — `link.pre_fec_loss` scale break, twice
 

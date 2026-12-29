@@ -76,7 +76,7 @@ int main() {
   std::printf("verify_rows: OK\n");
 
   // repair-shaped throughput: one 32-row window at symbol size 332 (the
-  // flight geometry), per-row lincomb vs lincomb_rows, unpadded (332,
+  // 4-blocks-per-packet size), per-row lincomb vs lincomb_rows, unpadded (332,
   // 12 B scalar tail per row) and padded to the ring stride (336, what
   // SwEncoder::build_repair passes). MB/s counts row
   // bytes read; us/repair is the number the fec_worker gauge reports.
@@ -128,7 +128,7 @@ int main() {
     std::printf("lincomb: %.1f MB/s\n", iters * 164.0 / dt / 1e6);
   }
 
-  // end-to-end encoder frames/s at the flight geometry (symbol 332, w32,
+  // end-to-end encoder frames/s at 4 blocks per packet (symbol 332, w32,
   // bpb 4, ov 0.5, 38 kB frames = 18 Mb/s at 60 fps), sync FEC (repairs
   // inline, so this is feed + repair CPU on one thread): the copy/alloc
   // diet's A/B number.
@@ -161,7 +161,7 @@ int main() {
       now += 16;
     }
     auto dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    std::printf("encoder flight-geom 332/w32/bpb4/ov0.5 38kB: %.0f frames/s, %.2f ms/frame, %llu bodies %llu B\n",
+    std::printf("encoder 4-block 332/w32/bpb4/ov0.5 38kB: %.0f frames/s, %.2f ms/frame, %llu bodies %llu B\n",
                 nframes / dt, dt / nframes * 1e3,
                 (unsigned long long)bodies, (unsigned long long)bytes);
   }

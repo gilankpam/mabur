@@ -169,14 +169,10 @@ class SwEncoder {
 
   // Worker backlog bound: a credited repair is skipped (booked in
   // SwFecGauge::backlog_drops) when the shared worker queue already holds
-  // this many jobs — ~1.8 frame periods of worker time at 60 fps and the
-  // measured ~116 µs per repair, i.e. a repair that would ship later than
-  // that is worth less than the frame it delays. Sized above the frame-end
-  // depth peak of the biggest legitimate frame: the bench read
-  // qdepth_max 99 at 18 Mb/s on the 0.5/0.25 pair and >192 (capped) at
-  // 19.2 Mb/s on the 1.0/0.5 pair — the worker is preempted on cpu0 by the
-  // tx/usb wakeups the feed itself triggers, so the peak is deeper than
-  // feed-time arithmetic says. Below FecWorker's 512-slot queue. A slow
+  // this many jobs: a repair that would ship that late is worth less than
+  // the frame it delays. Below FecWorker's 512-slot queue. The worker shares
+  // its core with the tx/usb wakeups the feed itself triggers, so the queue
+  // peaks deeper than feed-time arithmetic says. A slow
   // core degrades to fewer repairs, never to a blocked producer or a
   // pinned venc ring. Row safety does not rest on this bound or on a
   // build time: the producer checks the oldest queued job's first row
@@ -236,11 +232,11 @@ class SwEncoder {
   // leaves the window — the async repair path queues jobs that reference
   // ring rows by slot instead of copying the window. With no frame-end join the
   // worker may legitimately trail the producer by a full backlog
-  // (kMaxBacklogJobs repairs), and the row backstop must stay a backstop:
-  // a full backlog takes the worker up to ~160 ms of wall time on the
-  // SSC338Q (a 128-row build is 0.35-0.9 ms and the worker shares its core),
-  // in which a layer of a 20 Mb/s stream seals ~600 symbols of 332 B. 4096 rows
-  // is over a second of seals there. ~5.8 MB per layer at 1376 B.
+  // (kMaxBacklogJobs repairs), and the row backstop must stay a backstop.
+  // Rows are up to 1376 B, so a 128-row build then reads about 4x the bytes
+  // of one over 332 B rows. At 1 block per packet only frames over 128
+  // packets reach the worker; the rest is built on the calling thread.
+  // ~5.8 MB per layer at 1376 B.
   static constexpr size_t kSlackRows = 4096;
   // The backstop trips this many seals before a queued job's row would be
   // overwritten.

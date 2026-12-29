@@ -166,8 +166,9 @@ always win. There is no probe state machine to abort.
   (`budget_enh_for(idx + 1)`), never the current rung's.
 - **Threshold.** A sample is Clean at `u_probe <= link.probe.max_util`.
   When the key is absent, the threshold is `down_util`.
-- **Sample floor.** A sample needs at least `link.probe.min_syms` expected
-  symbols to count.
+- **Sample floor.** A sample needs at least 4 expected probe symbols per
+  block in a packet (4, 8 or 16 at 1, 2 or 4 blocks) to count. The ground
+  station derives it from the block size; it is not a setting.
 - **Silence.** With no usable sample for `link.probe.silence_ms`, the gate
   reads NoInfo.
 - **Streak.** The streak is counted in expected probe BODIES:
@@ -195,7 +196,6 @@ Shipped values ([`gs/bundle/maburgs.default.toml`](https://github.com/gilankpam/
 | `link.probe.rung_offset` | 1 |
 | `link.probe.clean_bodies` | 90 |
 | `link.probe.max_util` | 0.05 |
-| `link.probe.min_syms` | 16 |
 | `link.probe.silence_ms` | 500 |
 
 Promote latency is about 1.5 s plus RCF lag at 60 fps.
@@ -319,14 +319,16 @@ case.
   the loss even when the video does not (`docs/fec-nack.md`).
 - **Util inputs** are pre-FEC source-symbol loss booked at ARRIVAL by
   `SwDecoder`'s `mabur::ArrivalTracker`. Each source seq is booked once,
-  when it crosses a settle line `link.arrival_guard_syms` (default 192)
-  behind the newest seq heard. Expected comes from the sequence advance,
+  when it crosses a settle line 48 symbols per block in a packet (48, 96
+  or 192) behind the newest seq heard. The ground station derives the line
+  from the block size; it is not a setting. Expected comes from the sequence advance,
   arrived means heard. These feed 500 ms `S1LossWindow`s (`s1_loss_cur`,
   `s3_loss_cur`). Arrival booking keeps the denominator independent of
   decoder progress after a re-key, so a post-promote window cannot read a
   near-empty bucket as 100 % loss.
-- **s3 liveness.** s3 is live only with at least `link.s3_min_syms`
-  expected enh symbols in the window, and only after `s3_settle_ms`
+- **s3 liveness.** s3 is live only with at least 13 expected enh symbols
+  per block in a packet (13, 26 or 52; derived, not a setting) in the
+  window, and only after `s3_settle_ms`
   (default 300) has passed since the last transition. Enh silence (a shed,
   the air gate) is therefore no information, not loss.
 
@@ -718,9 +720,10 @@ observability only and does not gate the mode.
   1. **The probe gate's sample floor must stay under the thin stream's
      window.** At `low_power.fps` the gate's 500 ms window holds `fps / 2`
      expected probe symbols per block in a packet
-     (`fec.blocks_per_packet`). Keep `link.probe.min_syms` below that, or
-     the gate reads NoInfo and holds every promote while disarmed. The
-     90-body clean streak simply takes longer at the lower AU rate. Pinned by
+     (`fec.blocks_per_packet`). The floor is 4 per block, so it is always
+     reachable at the default `low_power.fps` of 30 (15 per block); below
+     8 fps the gate would read NoInfo and hold every promote while
+     disarmed. The 90-body clean streak simply takes longer at the lower AU rate. Pinned by
      `probe_gate_has_information_at_the_low_power_au_rate`.
   2. **The loss ratios are more sensitive.** A thin stream puts fewer
      symbols in each 500 ms window, so one lost aggregate reads as a
