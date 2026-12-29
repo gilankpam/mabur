@@ -178,6 +178,26 @@ and the frame-end batch is built inline on the hot thread. A frame past the
 window falls under the tail rule above, and its early repairs cover the symbols
 the frame has sent so far.
 
+**Frames over 128 packets (about 175 kB) are thinly protected.** The receiver
+drops a repair whose first covered symbol is more than its horizon behind the
+newest one heard (`SwDecoder::live_floor`), and the GS sets the horizon to 128
+packets at every block count. The early repairs are built on the worker, so
+those still queued when the frame's last source leaves arrive behind it. Up to
+128 packets all of them are still usable. In a bigger frame:
+
+- At 1 block per packet the reach is as long as the horizon, so a full-reach
+  repair is dropped as soon as two newer packets of its layer are in. Every
+  early repair that arrives behind the last source is lost once the frame is
+  over about 130 packets.
+- At 2 and 4 blocks the reach is still 128 symbols, 64 or 32 packets, so an
+  early repair stays usable for 64 or 96 packets after the last one it covers.
+  Only those covering symbols more than 128 packets before the frame's end are
+  lost.
+
+The frame-end batch is in time, but it is one packet's worth of repairs or
+little more, over the last 128 symbols. A loss that no usable repair fills
+waits for the NACK in a base frame; an enhance frame is dropped.
+
 The rule has no config key: it applies to every declared frame
 unconditionally. Undeclared streams repair over their configured window, across
 flushes. The repair header carries `seq` and `window_len`, so the decoder needs
