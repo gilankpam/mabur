@@ -188,6 +188,52 @@ void SwEncoder::emit_repair(const SwEnvSink& sink) {
   sink(env.data(), env.size());
 }
 
+void SwEncoder::emit_frame_repairs(size_t k, const SwEnvSink& sink) {
+  const size_t wl = std::min(count_, frame_seals_);
+  if (wl == 0 || k == 0) return;
+  const size_t start = (next_slot_ + cap_ - wl) % cap_;
+  const size_t span = (fs_ + 15) & ~static_cast<size_t>(15);
+  const uint8_t* rows[sw::kMaxWindow];
+  for (size_t i = 0; i < wl; ++i) rows[i] = ring_ + ((start + i) % cap_) * stride_;
+
+  sw::SwHeader h;
+  h.sid = cfg_.sid;
+  h.repair = true;
+  h.frame = true;
+  h.symbol_size = static_cast<uint16_t>(fs_);
+  h.seq = next_seq_ - static_cast<uint32_t>(wl);
+  h.window_len = static_cast<uint8_t>(wl);
+  std::vector<std::vector<uint8_t>> envs(k);
+  std::vector<uint8_t> coeffs(k * wl);
+  for (size_t j = 0; j < k; ++j) {
+    h.repair_key = sw::frame_key(frame_no_, frame_ridx_++, frame_r_);
+    envs[j].reserve(sw::kSwHeaderLen + span);
+    sw::pack_header(envs[j], h);
+    envs[j].resize(sw::kSwHeaderLen + span);
+    sw::repair_coeffs(h.repair_key, static_cast<int>(wl), coeffs.data() + j * wl);
+  }
+  // One repair at a time pulls every source row through L1 once per repair.
+  // When the rows do not fit there, every repair is built for one 64-byte
+  // band of the symbols before the next band is read: 1.1x on a 33-symbol
+  // frame, 1.3x on a full 128-symbol one (Cortex-A7). The bytes are the same.
+  const size_t band = wl * span > 16384 ? 64 : span;
+  const uint8_t* brows[sw::kMaxWindow];
+  for (size_t off = 0; off < span; off += band) {
+    const size_t bl = std::min(band, span - off);
+    for (size_t i = 0; i < wl; ++i) brows[i] = rows[i] + off;
+    for (size_t j = 0; j < k; ++j)
+      gf::lincomb_rows(envs[j].data() + sw::kSwHeaderLen + off, brows,
+                       coeffs.data() + j * wl, static_cast<int>(wl), bl);
+  }
+  for (size_t j = 0; j < k; ++j) {
+    envs[j].resize(sw::kSwHeaderLen + fs_);
+    sw::seal(envs[j].data(), envs[j].size());
+    sink(envs[j].data(), envs[j].size());
+  }
+  repairs_out_ += k;
+  tail_repair_pending_ = false;
+}
+
 std::vector<std::vector<uint8_t>> SwEncoder::flush() {
   std::vector<std::vector<uint8_t>> out;
   flush([&](const uint8_t* e, size_t n) { out.emplace_back(e, e + n); });
@@ -204,7 +250,8 @@ void SwEncoder::flush(const SwEnvSink& sink) {
     // A frame that announced its repair count sends exactly that many.
     const size_t k = frame_info_ ? frame_r_
                      : credit_ > 1e-9 ? static_cast<size_t>(std::ceil(credit_ - 1e-9)) : 0;
-    for (size_t i = 0; i < k; ++i) emit_repair(sink);
+    if (frame_info_) emit_frame_repairs(k, sink);
+    else for (size_t i = 0; i < k; ++i) emit_repair(sink);
     gauge_frame_end_repairs_ += k;
     gauge_frame_end_us_ += gauge_now_us() - t0;
     credit_ = 0.0;

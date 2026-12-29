@@ -158,6 +158,8 @@ class SwEncoder {
   // Builds one repair over the newest window (a declared frame: over its
   // own symbols only) and hands it to sink.
   void emit_repair(const SwEnvSink& sink);
+  // A declared frame's k repairs, built together and handed to sink in order.
+  void emit_frame_repairs(size_t k, const SwEnvSink& sink);
 
   SwConfig cfg_;
   size_t stride_ = 0, cap_ = 0, count_ = 0, next_slot_ = 0;
