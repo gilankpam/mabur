@@ -23,8 +23,10 @@ TEST(every_block_count_fills_the_same_packet) {
       CHECK(bodies.front().body.size() == 1405);
     }
     const int bp = sbi_peek_block_payload(bodies.front().body.data(), bodies.front().body.size());
-    CHECK(bp == static_cast<int>(sw::kSwHeaderLen) + video_symbol_size(n));
-    CHECK(video_blocks_for(bp) == n);
+    // A block cut short names its own length, which no block count matches.
+    CHECK(bp == (n == 1 ? 1371 - SBI_HDR_LEN - 2
+                        : static_cast<int>(sw::kSwHeaderLen) + video_symbol_size(n)));
+    CHECK(video_blocks_for(bp) == (n == 1 ? 0 : n));
   }
   CHECK(video_symbol_size(1) == 1376);
   CHECK(video_symbol_size(2) == 680);

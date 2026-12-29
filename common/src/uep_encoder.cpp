@@ -1,5 +1,6 @@
 #include "mabur/uep_encoder.h"
 #include "mabur/sw_wire.h"
+#include "mabur/video_blocks.h"
 
 #include <algorithm>
 
@@ -21,7 +22,16 @@ std::array<uint32_t, 2> random_initial_seqs() {
 
 // The fragment size a frame may use: the place to step over a packet length
 // the radio does not deliver. No such length is known in the scanned range.
-int air_len_usable(int usable, int max_usable) { return std::min(usable, max_usable); }
+// A short symbol is never as long as the symbol of another block count: a
+// receiver that follows the sender's block count reads the count off that
+// length.
+int air_len_usable(int usable, int max_usable) {
+  usable = std::min(usable, max_usable);
+  const int sym = usable + static_cast<int>(Fragmenter::kHdrLen) + 2;
+  for (int blocks : {2, 4})
+    if (sym == video_symbol_size(blocks) && usable < max_usable) return usable + 1;
+  return usable;
+}
 }  // namespace
 
 UepEncoder::UepEncoder(const std::array<UepLayerCfg, 2>& layers, int flush_ms,

@@ -51,11 +51,15 @@ std::vector<uint8_t> SbiPacker::take_body() {
 
 std::vector<uint8_t> SbiPacker::add_one(const uint8_t* env, size_t len) {
   // One block per body may be shorter than the configured size (a frame cut
-  // into equal packets); the header still names the configured size.
+  // into equal packets); the header then names that block's own length.
   if (static_cast<int>(len) > block_payload_ || len == 0 ||
       (static_cast<int>(len) != block_payload_ && blocks_per_body_ != 1))
     return {};
   if (n_pending_ == 0) begin_body();
+  if (static_cast<int>(len) != block_payload_) {
+    body_[4] = static_cast<uint8_t>(len & 0xFF);
+    body_[5] = static_cast<uint8_t>((len >> 8) & 0xFF);
+  }
   const uint16_t crc = crc16_ccitt(env, len);
   body_.push_back(static_cast<uint8_t>(crc & 0xFF));
   body_.push_back(static_cast<uint8_t>((crc >> 8) & 0xFF));
@@ -87,11 +91,25 @@ SbiUnpackResult sbi_unpack(const uint8_t* body, size_t len, int block_payload) {
     r.stream_id = body[3] & kSbiStreamIdMask;
     r.retx = (body[3] & kSbiRetxMark) != 0;
     const uint16_t hdr_bp = sbi_rd_u16(body + 4);
-    r.header_ok = magic == SBI_MAGIC && ver == SBI_VER && hdr_bp == block_payload;
+    // One block shorter than the configured size: the header names its
+    // length, since a received body may carry bytes past its end.
+    const bool one_short = magic == SBI_MAGIC && ver == SBI_VER && body[6] == 1 &&
+                           hdr_bp > 0 && hdr_bp < block_payload;
+    r.header_ok = magic == SBI_MAGIC && ver == SBI_VER && (hdr_bp == block_payload || one_short);
     if (r.header_ok) {
       r.q_ms = sbi_rd_u16(body + SBI_Q_MS_OFF);
       r.enc_us = sbi_rd_u16(body + SBI_ENC_US_OFF);
       r.air_ms = sbi_rd_u16(body + SBI_AIR_MS_OFF);
+    }
+    if (one_short) {
+      r.n_blocks = 1;
+      const uint8_t* blk = body + SBI_HDR_LEN;
+      if (len >= static_cast<size_t>(SBI_HDR_LEN) + 2 + hdr_bp &&
+          crc16_ccitt(blk + 2, hdr_bp) == sbi_rd_u16(blk))
+        r.survivors.emplace_back(blk + 2, blk + 2 + hdr_bp);
+      else
+        ++r.n_failed;
+      return r;
     }
   } else {
     return r;  // Python: empty region -> zero blocks, header_ok false
@@ -99,15 +117,6 @@ SbiUnpackResult sbi_unpack(const uint8_t* body, size_t len, int block_payload) {
   const uint8_t* region = body + SBI_HDR_LEN;
   const size_t region_len = len - static_cast<size_t>(SBI_HDR_LEN);
   r.n_blocks = static_cast<int>(region_len / stride);
-  if (r.n_blocks == 0 && region_len > 2) {
-    // One short block: the body ends where the block does.
-    r.n_blocks = 1;
-    if (crc16_ccitt(region + 2, region_len - 2) == sbi_rd_u16(region))
-      r.survivors.emplace_back(region + 2, region + region_len);
-    else
-      ++r.n_failed;
-    return r;
-  }
   for (int i = 0; i < r.n_blocks; ++i) {
     const uint8_t* off = region + static_cast<size_t>(i) * stride;
     const uint16_t crc_field = sbi_rd_u16(off);

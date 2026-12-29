@@ -121,8 +121,13 @@ def unpack(body: bytes, block_payload: int) -> dict:
 
     result["stream_id"] = stream_id & SBI_STREAM_ID_MASK
     result["retx"] = bool(stream_id & SBI_RETX_MARK)
+    # One block shorter than the configured size (a frame cut into equal
+    # packets): the header names its length.
+    one_short = (
+        magic == SBI_MAGIC and ver == SBI_VER and n_blocks == 1 and 0 < hdr_bp < block_payload
+    )
     result["header_ok"] = (
-        magic == SBI_MAGIC and ver == SBI_VER and hdr_bp == block_payload
+        magic == SBI_MAGIC and ver == SBI_VER and (hdr_bp == block_payload or one_short)
     )
     if result["header_ok"]:
         result["q_ms"] = q_ms
@@ -132,11 +137,11 @@ def unpack(body: bytes, block_payload: int) -> dict:
     region = body[SBI_HDR_LEN :]
     stride = 2 + block_payload
     result["n_blocks"] = len(region) // stride
-    if result["n_blocks"] == 0 and len(region) > 2:
-        # One short block (a frame cut into equal packets): it ends with the body.
+    if one_short:
         result["n_blocks"] = 1
-        if struct.unpack_from("<H", region)[0] == SubBlockPacker._crc16_ccitt(region[2:]):
-            result["survivors"].append(region[2:])
+        blk = region[2 : 2 + hdr_bp]
+        if len(blk) == hdr_bp and struct.unpack_from("<H", region)[0] == SubBlockPacker._crc16_ccitt(blk):
+            result["survivors"].append(blk)
         else:
             result["n_failed"] += 1
         return result

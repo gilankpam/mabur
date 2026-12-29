@@ -188,6 +188,11 @@ TEST(sbi_add_one_matches_add) {
       CHECK(u.header_ok && u.n_blocks == 1 && u.n_failed == 0);
       REQUIRE(u.survivors.size() == 1);
       CHECK(u.survivors[0] == std::vector<uint8_t>(big, big + 5));
+      // A radio hands the body over with bytes past its end.
+      auto longer = shortb;
+      longer.insert(longer.end(), {0xDE, 0xAD, 0xBE, 0xEF});
+      const auto u2 = mabur::sbi_unpack(longer.data(), longer.size(), 20);
+      CHECK(u2.survivors.size() == 1 && u2.survivors[0] == u.survivors[0]);
     } else {
       CHECK(shortb.empty());
     }
