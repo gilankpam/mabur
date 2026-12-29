@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "mabur/gf256.h"
+#include "mabur/rs_fft.h"
 #include "mabur/sw_wire.h"
 
 namespace mabur {
@@ -86,7 +87,8 @@ void SwEncoder::begin_frame(size_t n_syms, size_t hold_syms, int frame_no, size_
     const size_t r = total > 1e-9 ? static_cast<size_t>(std::ceil(total - 1e-9)) : 0;
     frame_no_ = static_cast<uint16_t>(frame_no);
     frame_n_ = static_cast<uint8_t>(n_syms);
-    frame_r_ = static_cast<uint8_t>(std::min<size_t>(r, 255));
+    frame_r_ = static_cast<uint8_t>(
+        std::min<size_t>(r, static_cast<size_t>(rs::max_repairs(static_cast<int>(n_syms)))));
     frame_ridx_ = 0;
   }
   // The caller flushed the frame before, so no symbol is half built.
@@ -203,28 +205,20 @@ void SwEncoder::emit_frame_repairs(size_t k, const SwEnvSink& sink) {
   h.symbol_size = static_cast<uint16_t>(fs_);
   h.seq = next_seq_ - static_cast<uint32_t>(wl);
   h.window_len = static_cast<uint8_t>(wl);
+  if (!rs::shape_ok(static_cast<int>(wl), static_cast<int>(k))) return;
+  // The frame's Reed-Solomon code builds all its repairs together; a
+  // receiver names one by the frame's source count and the key's count and
+  // index. Rows past fs_ are zero, so the repairs are built that short.
   std::vector<std::vector<uint8_t>> envs(k);
-  std::vector<uint8_t> coeffs(k * wl);
+  uint8_t* outs[sw::kMaxWindow];
   for (size_t j = 0; j < k; ++j) {
-    h.repair_key = sw::frame_key(frame_no_, frame_ridx_++, frame_r_);
+    h.repair_key = sw::frame_key(frame_no_, frame_ridx_++, static_cast<uint8_t>(k));
     envs[j].reserve(sw::kSwHeaderLen + span);
     sw::pack_header(envs[j], h);
     envs[j].resize(sw::kSwHeaderLen + span);
-    sw::repair_coeffs(h.repair_key, static_cast<int>(wl), coeffs.data() + j * wl);
+    outs[j] = envs[j].data() + sw::kSwHeaderLen;
   }
-  // One repair at a time pulls every source row through L1 once per repair.
-  // When the rows do not fit there, every repair is built for one 64-byte
-  // band of the symbols before the next band is read: 1.1x on a 33-symbol
-  // frame, 1.3x on a full 128-symbol one (Cortex-A7). The bytes are the same.
-  const size_t band = wl * span > 16384 ? 64 : span;
-  const uint8_t* brows[sw::kMaxWindow];
-  for (size_t off = 0; off < span; off += band) {
-    const size_t bl = std::min(band, span - off);
-    for (size_t i = 0; i < wl; ++i) brows[i] = rows[i] + off;
-    for (size_t j = 0; j < k; ++j)
-      gf::lincomb_rows(envs[j].data() + sw::kSwHeaderLen + off, brows,
-                       coeffs.data() + j * wl, static_cast<int>(wl), bl);
-  }
+  rs::encode(rows, static_cast<int>(wl), outs, static_cast<int>(k), span);
   for (size_t j = 0; j < k; ++j) {
     envs[j].resize(sw::kSwHeaderLen + fs_);
     sw::seal(envs[j].data(), envs[j].size());

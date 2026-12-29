@@ -3,6 +3,7 @@ sw_encoder.cpp / sw_decoder.cpp). This is the authority for the frozen wire
 contract: gen_vectors.py derives tests/vectors/sw.json from it, and
 tools/bench/decode_bodies.py decodes maburd output with it. Deterministic —
 no randomness, no time."""
+import functools
 import struct
 
 M64 = (1 << 64) - 1
@@ -12,6 +13,7 @@ SW_HDR = struct.Struct("<HHHHHBBHIBI")
 SW_HDR_LEN = 23
 SW_CRC_OFF, SW_CRC_FROM = 8, 10   # crc16_ccitt over byte 10 to the symbol's end
 FLAG_REPAIR = 0x01
+FLAG_FRAME = 0x02    # a frame's packet: window_len = its source count, key = frame_no<<16 | idx<<8 | r
 RETX_MARK = 0x80
 STREAM_ID_MASK = 0x7F
 
@@ -94,6 +96,56 @@ def repair_coeffs(key, n):
         s, z = _splitmix64(s)
         out.append((z & 0xFF) % 255 + 1)
     return out
+
+
+@functools.lru_cache(maxsize=None)
+def _rs_skew():
+    """skew[j][i]: the subspace polynomial of span{1, 2, .., 2^(j-1)}, scaled
+    to be 1 at point 2^j, at point i (rs_fft.cpp)."""
+    out = []
+    for j in range(8):
+        def s(x):
+            p = 1
+            for u in range(1 << j):
+                p = gf_mul(p, x ^ u)
+            return p
+        n = gf_inv(s(1 << j))
+        out.append([gf_mul(s(i), n) for i in range(256)])
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def rs_weights(k, r):
+    """The r x k weights of a frame's Reed-Solomon code (rs_fft.h): repair j =
+    sum of weights[j][i] * source i. One butterfly layer at a time, where the
+    C++ encoder takes two: the same code written twice."""
+    m, t = 1, 0
+    while m < r:
+        m, t = m << 1, t + 1
+    if not (k >= 1 and 1 <= r <= 128 and k + m <= 256):
+        return None
+    skew = _rs_skew()
+    rows = [[0] * k for _ in range(r)]
+    for i in range(k):                       # the repairs of unit source i are column i
+        chunk, pos = divmod(i, m)
+        off = (chunk + 1) * m                # the chunk's first point
+        v = [0] * m
+        v[pos] = 1
+        for j in range(t):                   # back to coefficients
+            s = 1 << j
+            for b in range(0, m, 2 * s):
+                for x in range(b, b + s):
+                    v[x + s] ^= v[x]
+                    v[x] ^= gf_mul(skew[j][b ^ off], v[x + s])
+        for j in reversed(range(t)):         # values on points 0..m-1
+            s = 1 << j
+            for b in range(0, m, 2 * s):
+                for x in range(b, b + s):
+                    v[x] ^= gf_mul(skew[j][b], v[x + s])
+                    v[x + s] ^= v[x]
+        for q in range(r):
+            rows[q][i] = v[q]
+    return rows
 
 
 class SwEncoder:
@@ -232,7 +284,14 @@ class SwDecoder:
             return out
         self.newest = max(self.newest, seq + wl - 1)
         coeffs = {}
-        for i, c in enumerate(repair_coeffs(key, wl)):
+        if flags & FLAG_FRAME:
+            w = rs_weights(wl, key & 0xFF)
+            if w is None or (key >> 8) & 0xFF >= len(w):
+                return out
+            cs = w[(key >> 8) & 0xFF]
+        else:
+            cs = repair_coeffs(key, wl)
+        for i, c in enumerate(cs):
             s = seq + i
             if s in self.known:
                 _lincomb(payload, self.known[s], c)

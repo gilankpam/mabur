@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "mabur/gf256.h"
+#include "mabur/rs_fft.h"
 #include "mabur/sw_wire.h"
 
 namespace mabur {
@@ -374,7 +375,19 @@ std::vector<std::vector<uint8_t>> SwDecoder::add_symbol(const uint8_t* env, size
   r.payload.assign(payload, payload + ss);
   r.first_seen_ms = now_ms;
   uint8_t coeffs[sw::kMaxWindow];
-  sw::repair_coeffs(h.repair_key, wl, coeffs);
+  if (h.frame) {
+    // A frame's repair: the weights of its Reed-Solomon code, named by the
+    // frame's source count and the key's repair count and index.
+    const uint8_t* row = rs::coeff_row(wl, static_cast<int>(h.repair_key & 0xFF),
+                                       static_cast<int>((h.repair_key >> 8) & 0xFF));
+    if (!row) {
+      ++symbols_dropped_stale_;
+      return out;
+    }
+    std::memcpy(coeffs, row, static_cast<size_t>(wl));
+  } else {
+    sw::repair_coeffs(h.repair_key, wl, coeffs);
+  }
   for (int i = 0; i < wl; ++i) {
     const uint64_t s = ws + static_cast<uint64_t>(i);
     const auto kit = known_.find(s);

@@ -409,6 +409,21 @@ TEST(frame_inside_the_cap_is_covered_whole_by_its_end_batch) {
 }
 
 
+TEST(frame_survives_losing_as_many_packets_as_it_has_repairs) {
+  auto layers = layers_for(164, 128);
+  UepEncoder enc(layers, 15);
+  UepDecoder dec(layers);
+  std::mt19937 rng(43);
+  auto unit = make_unit(/*stream=*/1, 0, 90 * 156 - 8, rng);  // 90 symbols, 45 repairs
+  auto bodies = enc.add_frame(1, unit.data(), unit.size(), 1000);
+  REQUIRE(bodies.size() == 135);
+  mtest::FragCollector got;
+  for (size_t i = 45; i < bodies.size(); ++i)  // the first 45 sources are lost
+    for (auto& d : dec.add_body(bodies[i].body.data(), bodies[i].body.size(), 1000))
+      got.add(d);
+  CHECK(got.completed().size() == 1);
+}
+
 TEST(shed_frame_leaves_no_frame_state) {
   auto layers = layers_for(164, 128);
   UepEncoder enc(layers, 15);
