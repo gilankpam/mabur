@@ -87,10 +87,20 @@ void SwEncoder::add_packet(const uint8_t* a, size_t alen, const uint8_t* b, size
   append_to_current(a, alen, b, blen);
 }
 
-void SwEncoder::begin_frame(size_t n_syms, size_t hold_syms) {
+void SwEncoder::begin_frame(size_t n_syms, size_t hold_syms, int frame_no) {
   frame_active_ = true;
   frame_front_ = n_syms - std::min(hold_syms, n_syms);
   frame_seals_ = 0;
+  frame_info_ = frame_no >= 0 && frame_front_ == 0 && n_syms >= 1 &&
+                n_syms <= static_cast<size_t>(cfg_.window);
+  if (frame_info_) {
+    const double total = credit_ + static_cast<double>(n_syms) * cfg_.overhead;
+    const size_t r = total > 1e-9 ? static_cast<size_t>(std::ceil(total - 1e-9)) : 0;
+    frame_no_ = static_cast<uint16_t>(frame_no);
+    frame_n_ = static_cast<uint8_t>(n_syms);
+    frame_r_ = static_cast<uint8_t>(std::min<size_t>(r, 255));
+    frame_ridx_ = 0;
+  }
 }
 
 void SwEncoder::seal_current(const SwEnvSink& sink) {
@@ -103,6 +113,11 @@ void SwEncoder::seal_current(const SwEnvSink& sink) {
   h.repair = false;
   h.symbol_size = static_cast<uint16_t>(cfg_.symbol_size);
   h.seq = next_seq_;
+  if (frame_info_) {
+    h.frame = true;
+    h.window_len = frame_n_;
+    h.repair_key = sw::frame_key(frame_no_, static_cast<uint8_t>(frame_seals_), frame_r_);
+  }
   sw::pack_header(env_buf_.data(), h);
   sink(env_buf_.data(), sw::kSwHeaderLen + ss);
 
@@ -138,10 +153,11 @@ void SwEncoder::seal_current(const SwEnvSink& sink) {
 std::vector<uint8_t> SwEncoder::build_repair(uint32_t repair_key,
                                              uint32_t header_seq,
                                              int window_len,
-                                             size_t start_slot) const {
+                                             size_t start_slot, bool frame) const {
   const size_t ss = static_cast<size_t>(cfg_.symbol_size);
   sw::SwHeader h;
   h.repair = true;
+  h.frame = frame;
   h.symbol_size = static_cast<uint16_t>(cfg_.symbol_size);
   h.seq = header_seq;
   h.window_len = static_cast<uint8_t>(window_len);
@@ -185,14 +201,15 @@ void SwEncoder::emit_or_enqueue_repair(const SwEnvSink& sink, bool inline_build)
   if (wl == 0) return;
   FecRepairJob j;
   j.eng = this;
-  j.repair_key = repair_key_++;
+  j.frame = frame_info_;
+  j.repair_key = frame_info_ ? sw::frame_key(frame_no_, frame_ridx_++, frame_r_) : repair_key_++;
   j.header_seq = next_seq_ - static_cast<uint32_t>(wl);
   j.window_len = wl;
   j.start_slot = (next_slot_ + cap_ - static_cast<size_t>(wl)) % cap_;
   ++repairs_out_;
   tail_repair_pending_ = false;
   if (!async_ || inline_build) {
-    const auto env = build_repair(j.repair_key, j.header_seq, j.window_len, j.start_slot);
+    const auto env = build_repair(j.repair_key, j.header_seq, j.window_len, j.start_slot, j.frame);
     sink(env.data(), env.size());
     return;
   }
@@ -245,7 +262,7 @@ void SwEncoder::run_job(const FecRepairJob& j, bool queued) {
   // exist only when async_ is set.
   assert(async_);
   const uint64_t t0 = gauge_now_us();
-  auto env = build_repair(j.repair_key, j.header_seq, j.window_len, j.start_slot);
+  auto env = build_repair(j.repair_key, j.header_seq, j.window_len, j.start_slot, j.frame);
   async_->gauge_jobs.fetch_add(1, std::memory_order_relaxed);
   async_->gauge_build_us.fetch_add(gauge_now_us() - t0,
                                    std::memory_order_relaxed);
@@ -344,13 +361,16 @@ void SwEncoder::flush(const SwEnvSink& sink) {
     // on a later harvest. The remainder is forgiven, not carried — each
     // frame gets its own share.
     const uint64_t t0 = gauge_now_us();
-    const size_t k = credit_ > 1e-9 ? static_cast<size_t>(std::ceil(credit_ - 1e-9)) : 0;
+    // A frame that announced its repair count sends exactly that many.
+    const size_t k = frame_info_ ? frame_r_
+                     : credit_ > 1e-9 ? static_cast<size_t>(std::ceil(credit_ - 1e-9)) : 0;
     for (size_t i = 0; i < k; ++i) emit_or_enqueue_repair(sink, /*inline_build=*/true);
     gauge_frame_end_repairs_ += k;
     gauge_frame_end_us_ += gauge_now_us() - t0;
     credit_ = 0.0;
     tail_repair_pending_ = false;
     frame_active_ = false;
+    frame_info_ = false;
   } else if (tail_repair_pending_ && count_ > 0) {
     emit_or_enqueue_repair(sink);
   }

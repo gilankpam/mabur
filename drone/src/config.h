@@ -45,7 +45,8 @@ struct RadioCfg {
   // docs/aggregation.md). 1 = strict on-air frame order (>1 can swap
   // ≤3-frame URB batches, which the seq-addressed FEC datapath and
   // the GS max-seq delivery accounting both tolerate).
-  int tx_threads = 4;
+  // SPIKE: 1, the GS reads loss from the send order.
+  int tx_threads = 1;
   // LDPC on video, probe and control frames. false = BCC, for a GS card
   // that cannot decode HT-LDPC (RTL8821AU, bench: 1/1000 LDPC vs
   // 900+/1000 BCC). Costs every GS the LDPC coding gain while off.

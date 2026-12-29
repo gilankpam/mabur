@@ -180,6 +180,7 @@ class UepEncoder {
   void drain_layer(Layer& layer, std::vector<UepBody>& out, bool join);
 
   std::array<Layer, 2> layers_;
+  uint16_t frame_no_ = 0;   // SPIKE: one counter across the layers, sent in every packet
   int flush_ms_;
 };
 

@@ -74,7 +74,7 @@ void UepEncoder::add_frame(int stream_id, const uint8_t* data, size_t len,
   // concatenation packing).
   const size_t n = Fragmenter::chunk_count(len, layer.usable);
   layer.sw.begin_frame(
-      n, frame_hold_syms(n, layer.sw.window(), layer.sw.overhead(), layer.bpb));
+      n, frame_hold_syms(n, layer.sw.window(), layer.sw.overhead(), layer.bpb), frame_no_++);
   const SwEnvSink es = env_sink(layer, sink);
   // Fragment header + frame bytes go straight into the envelope buffer as
   // two spans: no fragment vector, no envelope vector, no packer copies.

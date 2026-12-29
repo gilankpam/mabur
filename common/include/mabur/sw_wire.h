@@ -16,10 +16,22 @@ namespace mabur::sw {
 constexpr uint16_t kSwMagic = 0xF541;
 constexpr size_t kSwHeaderLen = 14;
 constexpr uint8_t kFlagRepair = 0x01;
+// SPIKE: the packet describes its frame. window_len = the frame's source
+// count n (sources and repairs alike); repair_key = frame number (high 16
+// bits, one counter across the layers, so it orders frames as sent), the
+// packet's index among the frame's sources or among its repairs (bits 8-15),
+// and the frame's repair count r (low 8 bits). Send order inside a frame:
+// sources 0..n-1, then repairs 0..r-1. A repair's key still seeds its
+// coefficients.
+constexpr uint8_t kFlagFrame = 0x02;
+inline uint32_t frame_key(uint16_t frame_no, uint8_t idx, uint8_t r) {
+  return (static_cast<uint32_t>(frame_no) << 16) | (static_cast<uint32_t>(idx) << 8) | r;
+}
 constexpr int kMaxWindow = 255;  // window_len is u8
 
 struct SwHeader {
   bool repair = false;
+  bool frame = false;   // kFlagFrame
   uint16_t symbol_size = 0;
   uint32_t seq = 0;
   uint8_t window_len = 0;

@@ -25,7 +25,7 @@ uint32_t rd32(const uint8_t* p) {
 void pack_header(uint8_t* p, const SwHeader& h) {
   p[0] = static_cast<uint8_t>(kSwMagic & 0xFF);
   p[1] = static_cast<uint8_t>(kSwMagic >> 8);
-  p[2] = h.repair ? kFlagRepair : 0;
+  p[2] = static_cast<uint8_t>((h.repair ? kFlagRepair : 0) | (h.frame ? kFlagFrame : 0));
   p[3] = static_cast<uint8_t>(h.symbol_size & 0xFF);
   p[4] = static_cast<uint8_t>(h.symbol_size >> 8);
   p[5] = static_cast<uint8_t>(h.seq & 0xFF);
@@ -48,13 +48,14 @@ void pack_header(std::vector<uint8_t>& out, const SwHeader& h) {
 bool parse_header(const uint8_t* p, size_t len, SwHeader* h) {
   if (len < kSwHeaderLen || rd16(p) != kSwMagic) return false;
   const uint8_t flags = p[2];
-  if (flags & static_cast<uint8_t>(~kFlagRepair)) return false;
+  if (flags & static_cast<uint8_t>(~(kFlagRepair | kFlagFrame))) return false;
   h->repair = (flags & kFlagRepair) != 0;
+  h->frame = (flags & kFlagFrame) != 0;
   h->symbol_size = rd16(p + 3);
   h->seq = rd32(p + 5);
   h->window_len = p[9];
   h->repair_key = rd32(p + 10);
-  if (h->repair) {
+  if (h->repair || h->frame) {
     if (h->window_len == 0) return false;
   } else {
     if (h->window_len != 0 || h->repair_key != 0) return false;
