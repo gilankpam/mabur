@@ -112,6 +112,11 @@ int sbi_peek_stream_id(const uint8_t* body, size_t len) {
   return body[3] & kSbiStreamIdMask;
 }
 
+int sbi_peek_block_payload(const uint8_t* body, size_t len) {
+  if (sbi_peek_stream_id(body, len) < 0) return -1;
+  return sbi_rd_u16(body + 4);
+}
+
 void sbi_set_q_ms(uint8_t* body, size_t len, uint16_t ms) {
   if (len < static_cast<size_t>(SBI_HDR_LEN)) return;
   body[SBI_Q_MS_OFF] = static_cast<uint8_t>(ms & 0xFF);

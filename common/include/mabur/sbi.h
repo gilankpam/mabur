@@ -137,4 +137,7 @@ SbiUnpackResult sbi_unpack(const uint8_t* body, size_t len, int block_payload);
 // the mismatched sub-blocks — a dropped body, never a mis-decode.
 int sbi_peek_stream_id(const uint8_t* body, size_t len);
 
+// The header's block_payload, or -1 where sbi_peek_stream_id returns -1.
+int sbi_peek_block_payload(const uint8_t* body, size_t len);
+
 }  // namespace mabur
