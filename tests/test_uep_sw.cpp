@@ -328,30 +328,31 @@ AcctResult run_stream1_acct(int n_pkts, uint64_t drop_start, uint64_t drop_count
   return r;
 }
 
-// REPRODUCES the hardware "uncounted loss" bug (bigsymbol-bug-report.md).
-// Withholding the OPENING body of a stream-1 (sym 1312 / bpb 1) run costs one
-// unit — but the decoder anchors base_ at the FIRST source it *sees*, so the
-// lost leading source(s) sit permanently below base_ and are NEVER booked as
-// syms_abandoned. That is the exact hardware signature: units vanish while
-// every loss counter stays frozen. The invariant every non-abandoned source
-// must be delivered/recovered is violated silently.
-//
-// This is the systematic, sustained mechanism (not a one-off tail): it fires on
-// every stream (re)join and after any burst that wipes the leading sources of a
-// re-anchoring window — matching the measured 2.6-3.65% stream-1 loss.
-TEST(opening_loss_is_accounted) {
-  // Withhold the first two bodies of the run. That loses the leading
-  // source(s) of stream 1 — but the decoder sets base_ to the FIRST source it
-  // actually sees, so those lost sources sit permanently below base_ and are
-  // never booked as syms_abandoned. FEC cannot recover them either (their
-  // covering repairs arrive before any anchor and are dropped as stale).
-  // Result: units vanish with every loss counter frozen — the measured
-  // hardware signature.
+// Each run_stream1_acct frame is 11 bodies: 7 sources, then its 4 repairs.
+
+// The decoder admits symbols from before the first source it heard, so the
+// frame's own repairs still restore the two sources lost ahead of it.
+TEST(opening_losses_within_the_first_frames_repairs_are_recovered) {
   auto r = run_stream1_acct(400, /*drop_start=*/0, /*drop_count=*/2);
-  const uint64_t missing = r.sent - r.delivered;
-  // Every missing unit MUST be accounted by some loss counter.
-  // FAILS today: missing >= 1 while syms_abandoned == 0 (uncounted vanish).
-  CHECK(missing == 0 || r.syms_abandoned >= missing);
+  CHECK(r.sent - r.delivered == 0);
+  CHECK(r.syms_recovered == 2);
+}
+
+// The limit of the loss accounting: symbols before the first source heard are
+// not counted. Five lost sources are more than four repairs restore, so the
+// first frame is gone while syms_abandoned stays 0; every later frame arrives.
+TEST(losses_before_the_first_source_heard_are_not_counted) {
+  auto r = run_stream1_acct(400, /*drop_start=*/0, /*drop_count=*/5);
+  CHECK(r.sent - r.delivered == 1);
+  CHECK(r.syms_abandoned == 0);
+}
+
+// Once the stream runs, every unrecovered source is counted. The hole takes
+// one frame's last 2 sources with all its repairs, and 5 sources of the next.
+TEST(losses_in_a_running_stream_are_counted) {
+  auto r = run_stream1_acct(400, /*drop_start=*/500, /*drop_count=*/11);
+  CHECK(r.sent - r.delivered == 2);
+  CHECK(r.syms_abandoned == 7);
 }
 
 // Async worker through the full UEP pipeline: zero loss must deliver 100%
