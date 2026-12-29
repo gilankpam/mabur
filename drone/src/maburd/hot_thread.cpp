@@ -60,13 +60,8 @@ void hot_loop(RealMode& m) {
     if (sid == 0) m.retx.put(seq, env, n);  // base layer only (fec-nack)
   });
 
-  // Probe stream: same FEC geometry as the enh layer
-  // (block_payload/bpb), so a probe body is the same wire size as a video
-  // body at that rung.
-  const auto probe_layer = m.cfg.uep_layers()[1];
-  ProbeSource probe_src(probe_layer.blocks_per_body,
-                        static_cast<int>(mabur::sw::kSwHeaderLen) + probe_layer.fec.symbol_size,
-                        std::random_device{}());
+  // Probe stream: a probe body is the size of a full video packet.
+  ProbeSource probe_src(mabur::kVideoSymbolSize, std::random_device{}());
 
   std::shared_ptr<const AppliedOp> last_applied_op;
   mabur::OvOverrideEdge ov_edge;  // debug-HTTP override arm/clear edge
@@ -208,9 +203,9 @@ void hot_loop(RealMode& m) {
                   [&](UepBody&& b) {
                     au_sid = b.stream_id;
                     const uint64_t s_us = now_steady_us();
-                    mabur::sbi_set_enc_us(b.body.data(), b.body.size(),
+                    mabur::sw::set_enc_us(b.body.data(), b.body.size(),
                                           pipe.last_enc_us());
-                    mabur::sbi_set_air_ms(b.body.data(), b.body.size(), air_ms);
+                    mabur::sw::set_air_ms(b.body.data(), b.body.size(), air_ms);
                     const uint64_t p_us = now_steady_us();
                     b.enqueued_ms = static_cast<uint32_t>(p_us / 1000);
                     b.pushed_us = p_us;

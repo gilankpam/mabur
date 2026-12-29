@@ -60,21 +60,19 @@ struct Metrics {
 // Feed a `sim_seconds` long, 60 fps stream of whole frames (`ppf` x 1400 B of
 // Annex-B each) through a fresh UepEncoder at the given geometry, flat out.
 // A scalar geometry (all layers identical) may override symbol size, window
-// and blocks_per_body via ss/win/bpb_n; pass 0s for the 164/64/8 default.
+// via ss/win; pass 0s for the 164/64 default. bpb_n is ignored: a body is
+// one packet.
 static Metrics run_point(bool perlayer, double ov, int ppf, int sim_seconds,
-                         int ss = 0, int win = 0, int bpb_n = 0) {
+                         int ss = 0, int win = 0, int /*bpb_n*/ = 0) {
   std::array<UepLayerCfg, 2> layers;
   const int s0 = ss ? ss : 164;
   const int w0 = win ? win : 64;
-  const int b0 = bpb_n ? bpb_n : 8;
   const int syms[2] = {perlayer ? 164 : s0, perlayer ? 1312 : s0};
-  const int bpb[2] = {perlayer ? 4 : b0, perlayer ? 1 : b0};
   for (int s = 0; s < 2; ++s) {
     // ov is the literal air overhead now (no uep_layer_overhead ladder
     // scaling): both layers run at exactly the --overhead value passed in.
     layers[static_cast<size_t>(s)].fec =
         SwConfig{syms[s], perlayer ? 64 : w0, ov};
-    layers[static_cast<size_t>(s)].blocks_per_body = bpb[s];
   }
   UepEncoder uep(layers, 25);
 

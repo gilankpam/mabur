@@ -6,7 +6,6 @@
 #include "mabur/frame_wire.h"
 #include "mabur/uep_decoder.h"
 #include "mabur/uep_encoder.h"
-#include "mabur/video_blocks.h"
 using namespace mabur;
 
 namespace {
@@ -16,7 +15,6 @@ std::array<UepLayerCfg, 2> frame_layers() {
     c.fec.symbol_size = 164;
     c.fec.window = 128;
     c.fec.overhead = 0.5;
-    c.blocks_per_body = 4;
   }
   return l;
 }
@@ -33,22 +31,16 @@ std::vector<uint8_t> mk_frame_unit(uint16_t frame_id, uint32_t pts,
   return v;
 }
 
-// A frame of exactly n symbols at this many blocks per packet.
-std::vector<uint8_t> mk_frame_of(int n, int blocks, uint8_t fill) {
-  const int usable = video_symbol_size(blocks) - 2 - static_cast<int>(Fragmenter::kHdrLen);
+// A frame of exactly n full video packets.
+std::vector<uint8_t> mk_frame_of(int n, uint8_t fill) {
+  const int usable = kVideoSymbolSize - 2 - static_cast<int>(Fragmenter::kHdrLen);
   return mk_frame_unit(fill, 0, static_cast<size_t>(n * usable) - framewire::kFrameHdrLen, fill);
 }
 
-std::vector<sw::SwHeader> headers_of(const UepBody& b, int blocks) {
-  std::vector<sw::SwHeader> out;
-  const auto u = sbi_unpack(b.body.data(), b.body.size(),
-                            static_cast<int>(sw::kSwHeaderLen) + video_symbol_size(blocks));
-  for (auto& env : u.survivors) {
-    sw::SwHeader h;
-    REQUIRE(sw::parse_header(env.data(), env.size(), &h));
-    out.push_back(h);
-  }
-  return out;
+sw::SwHeader header_of(const UepBody& b) {
+  sw::SwHeader h;
+  REQUIRE(sw::verify(b.body.data(), b.body.size(), &h));
+  return h;
 }
 
 // The frame bytes in the fragments the decoder put out, in fragment order.
@@ -128,7 +120,6 @@ TEST(uep_drop_if_shed_books_drop_without_encoding) {
     c.fec.symbol_size = 164;
     c.fec.window = 32;
     c.fec.overhead = 0.5;
-    c.blocks_per_body = 4;
   }
   UepEncoder enc(l, 15);
 
@@ -147,48 +138,50 @@ TEST(uep_drop_if_shed_books_drop_without_encoding) {
 }
 
 TEST(repairs_never_reach_another_frame) {
-  for (int blocks : {1, 2, 4})
-    for (int sid : {0, 1}) {
-      UepEncoder enc(video_layers(blocks, 0.5), 15);
-      uint8_t fill = 0;
-      for (int n : {1, 11, 1, 90, 128, 129, 300}) {
-        const auto unit = mk_frame_of(n, blocks, ++fill);
-        std::vector<sw::SwHeader> src, rep;
-        for (auto& b : enc.add_frame(sid, unit.data(), unit.size(), 1))
-          for (auto& h : headers_of(b, blocks)) (h.repair ? rep : src).push_back(h);
-        REQUIRE(src.size() == static_cast<size_t>(n));
-        CHECK(rep.size() == static_cast<size_t>((n + 1) / 2));
-        for (auto& h : rep) {
-          CHECK(static_cast<int32_t>(h.seq - src.front().seq) >= 0);
-          CHECK(static_cast<int32_t>(h.seq + h.window_len - (src.back().seq + 1)) <= 0);
-          if (n <= 128) CHECK(h.window_len == n);
-        }
+  for (int sid : {0, 1}) {
+    UepEncoder enc(video_layers(0.5), 15);
+    uint8_t fill = 0;
+    for (int n : {1, 11, 1, 90, 128, 129, 300}) {
+      const auto unit = mk_frame_of(n, ++fill);
+      std::vector<sw::SwHeader> src, rep;
+      for (auto& b : enc.add_frame(sid, unit.data(), unit.size(), 1)) {
+        const auto h = header_of(b);
+        CHECK(h.sid == sid);
+        (h.repair ? rep : src).push_back(h);
+      }
+      REQUIRE(src.size() == static_cast<size_t>(n));
+      CHECK(rep.size() == static_cast<size_t>((n + 1) / 2));
+      for (auto& h : rep) {
+        CHECK(static_cast<int32_t>(h.seq - src.front().seq) >= 0);
+        CHECK(static_cast<int32_t>(h.seq + h.window_len - (src.back().seq + 1)) <= 0);
+        if (n <= 128) CHECK(h.window_len == n);
       }
     }
+  }
 }
 
 TEST(a_lost_one_packet_frame_is_solved_by_its_own_repair) {
-  UepEncoder enc(video_layers(1, 0.5), 15);
-  UepDecoder dec(video_layers(1, 0.5));
-  const auto f0 = mk_frame_of(3, 1, 1), f1 = mk_frame_of(1, 1, 2);
+  UepEncoder enc(video_layers(0.5), 15);
+  UepDecoder dec(video_layers(0.5));
+  const auto f0 = mk_frame_of(3, 1), f1 = mk_frame_of(1, 2);
   for (auto& b : enc.add_frame(0, f0.data(), f0.size(), 1))
     dec.add_body(b.body.data(), b.body.size(), 1);
   const auto bodies = enc.add_frame(0, f1.data(), f1.size(), 2);
   REQUIRE(bodies.size() == 2);
-  REQUIRE(!headers_of(bodies[0], 1).front().repair);  // the lost one
-  REQUIRE(headers_of(bodies[1], 1).front().repair);
+  REQUIRE(!header_of(bodies[0]).repair);  // the lost one
+  REQUIRE(header_of(bodies[1]).repair);
   CHECK(frame_bytes(dec.add_body(bodies[1].body.data(), bodies[1].body.size(), 2)) == f1);
 }
 
 // A repair that also covered the lost frame would have more unknowns than
 // the frame has repairs, and one lost packet would take this frame too.
 TEST(a_frame_after_a_fully_lost_one_is_solved_by_its_own_repairs) {
-  UepEncoder enc(video_layers(1, 0.5), 15);
-  UepDecoder dec(video_layers(1, 0.5));
+  UepEncoder enc(video_layers(0.5), 15);
+  UepDecoder dec(video_layers(0.5));
   std::vector<DecodedFrag> got;
   std::vector<uint8_t> unit;
   for (int f = 0; f < 3; ++f) {
-    unit = mk_frame_of(11, 1, static_cast<uint8_t>(f + 1));
+    unit = mk_frame_of(11, static_cast<uint8_t>(f + 1));
     const auto bodies = enc.add_frame(0, unit.data(), unit.size(), 1);
     REQUIRE(bodies.size() == 17);
     got.clear();

@@ -25,11 +25,11 @@ struct DecodedFrag {
   uint16_t air_ms = 0;        // SBI air_ms of that body (0 = unknown)
   uint32_t sw_seq = 0;        // wire seq of the symbol this fragment came from
   bool retx = false;          // set from SbiUnpackResult::retx: the carrying
-                              // body was a NACK retransmit (kSbiRetxMark)
+                              // body was a NACK retransmit (kRetxMark)
 };
 
-// Receiver mirror of UepEncoder: route a body by its SBI stream_id to that
-// layer's sbi_unpack -> SwDecoder chain and emit the fragments that come out.
+// Receiver mirror of UepEncoder: route a body by its stream id to that
+// layer's SwDecoder and emit the fragments that come out.
 // Multi-card merge needs no dedup step: duplicate bodies/symbols (the same air
 // frame heard by several cards) are idempotent end-to-end via seq identity and
 // SwDecoder's GE-redundancy dedup. Callers pass now_ms (monotonic).
@@ -142,9 +142,7 @@ class UepDecoder {
  private:
   struct Layer {
     Layer(const UepLayerCfg& cfg, uint32_t seq_horizon, uint32_t arrival_guard)
-        : env_size(static_cast<int>(sw::kSwHeaderLen) + cfg.fec.symbol_size),
-          sw(cfg.fec, seq_horizon, arrival_guard) {}
-    int env_size;
+        : sw(cfg.fec, seq_horizon, arrival_guard) {}
     SwDecoder sw;
     uint64_t bodies = 0, subblocks_failed = 0;
     uint64_t bodies_corrupt = 0, subblocks_salvaged = 0;

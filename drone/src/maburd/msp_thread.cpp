@@ -42,7 +42,7 @@ void RealMode::run_msp(std::atomic<bool>& stop, const MspCfg m) {
     },
     rd());  // random initial_seq (SwEncoder restart-safety contract)
   std::fprintf(stderr,
-      "maburd msp: enabled symbol_size=%d window=%d block_payload=%d update_rate_hz=%.2g serial=%s baud=%d\n",
+      "maburd msp: enabled symbol_size=%d window=%d packet=%d update_rate_hz=%.2g serial=%s baud=%d\n",
       m.symbol_size, m.window,
       m.symbol_size + static_cast<int>(mabur::sw::kSwHeaderLen),
       m.update_rate_hz, m.serial.c_str(), m.baud);

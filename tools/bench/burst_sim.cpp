@@ -1,7 +1,7 @@
 // Host-side burst-loss simulator for the sliding-window UEP pipeline.
 // Real UepEncoder -> body-loss channel -> real UepDecoder, fake clock.
 // Quantifies residual per-layer frame loss vs burst length across
-// symbol_size/bpb/window configs.
+// symbol_size/window configs.
 // 2-stream space since airtime-balance-uep: sid 0 = critical/base,
 // sid 1 = bulk/enhance (the old sid 1..3 bulk streams collapsed to one).
 //
@@ -28,7 +28,6 @@ namespace {
 
 struct LayerSpec {
   std::array<int, 2> sym;
-  std::array<int, 2> bpb;
   int window;
   const char* name;
 };
@@ -41,10 +40,8 @@ struct LayerSpec {
 // value.
 std::array<UepLayerCfg, 2> layers_for(const LayerSpec& sp) {
   std::array<UepLayerCfg, 2> layers{};
-  for (int s = 0; s < 2; ++s) {
+  for (int s = 0; s < 2; ++s)
     layers[(size_t)s].fec = SwConfig{sp.sym[(size_t)s], sp.window, 0.5};
-    layers[(size_t)s].blocks_per_body = sp.bpb[(size_t)s];
-  }
   return layers;
 }
 
@@ -256,15 +253,15 @@ int self_check() {
   auto expect = [&](bool ok, const char* what) {
     if (!ok) { std::printf("SELF-CHECK FAIL: %s\n", what); ++failures; }
   };
-  const LayerSpec big{{164, 1312}, {4, 1}, 64, "big"};
-  const LayerSpec cur{{164, 164}, {8, 8}, 64, "cur"};
+  const LayerSpec big{{164, 1312}, 64, "big"};
+  const LayerSpec cur{{164, 164}, 64, "cur"};
   // Gate 1: B=1 -> zero residual loss for both configs (60s).
   for (const LayerSpec* sp : {&big, &cur}) {
     auto o = run(layers_for(*sp), PeriodicBurst{1}, 60000);
     for (int s = 0; s < 2; ++s)
       expect(residual_pct(o.layer[(size_t)s]) == 0.0, "B=1 zero loss");
   }
-  // Gate 2: the per-frame budget, single-layer stream 1, sym1312/bpb1. Each
+  // Gate 2: the per-frame budget, single-layer stream 1, sym1312. Each
   // frame is 14 source bodies followed by its own 7 repairs, and every event
   // starts at a frame's first body. A frame survives losing fewer sources
   // than it has repairs (at exactly 7 the random combinations are now and
@@ -297,13 +294,12 @@ int main(int argc, char** argv) {
   if (argc > 1 && std::string(argv[1]) == "--self-check") return self_check();
 
   const std::vector<LayerSpec> specs = {
-      {{164, 164}, {8, 8}, 64, "deployed-164"},
-      {{164, 164}, {8, 8}, 128, "deployed-164-w128"},
-      {{656, 656}, {4, 4}, 64, "global-656"},
-      {{1312, 1312}, {2, 2}, 64, "global-1312-bpb2"},
-      {{164, 1312}, {4, 1}, 64, "mixed-164/1312"},
-      {{164, 1312}, {4, 2}, 64, "mixed-164/1312-bpb2"},
-      {{164, 656}, {4, 2}, 64, "mixed-164/656"},
+      {{164, 164}, 64, "deployed-164"},
+      {{164, 164}, 128, "deployed-164-w128"},
+      {{656, 656}, 64, "global-656"},
+      {{1312, 1312}, 64, "global-1312"},
+      {{164, 1312}, 64, "mixed-164/1312"},
+      {{164, 656}, 64, "mixed-164/656"},
   };
   const std::array<int, 8> bursts = {1, 2, 4, 8, 12, 16, 24, 32};
 

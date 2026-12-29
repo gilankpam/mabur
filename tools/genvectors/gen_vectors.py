@@ -37,7 +37,6 @@ dump("crc16.json", {"cases": [
 # --- sliding-window fec (mabur-native; reference = tools/pyref/sw_fec.py) --
 sys.path.insert(0, os.path.join(ROOT, "tools", "pyref"))
 import sw_fec  # noqa: E402
-import sbi  # noqa: E402
 
 SW_PKT_SIZES = [10, 50, 62, 1, 30, 62, 44, 62, 20, 62, 62, 5, 61, 33, 62, 62]
 sw_cases = []
@@ -72,16 +71,6 @@ dump("sw.json", {"cases": sw_cases})
 # ladder controller: the gs/src energy model and its only consumers (the
 # model-driven controller and link table) were deleted, superseded by the
 # measured-loss ladder controller.
-
-# --- sbi (ver 1 with q_ms, enc_us latency fields; reference = tools/pyref/sbi.py) --
-pk = sbi.SubBlockPacker(75, 4, stream_id=2)
-sbi_stream, envs = [], [pat(75, i + 40) for i in range(9)]
-for e in envs:
-    sbi_stream += [hx(b) for b in pk.add(e)]
-sbi_flush = [hx(b) for b in pk.flush()]
-dump("sbi.json", {"block_payload": 75, "blocks_per_body": 4, "stream_id": 2,
-                  "envelopes": [hx(e) for e in envs],
-                  "stream": sbi_stream, "flush": sbi_flush})
 
 # No frag vectors: the 4-byte FRAG format devourer's svc_uep_fec mirrors was
 # deleted with the pre-frame-shm video path. The 6-byte wide format that
@@ -161,13 +150,13 @@ def classify_frame(data):  # mirror of mabur classify_frame (nal.cpp), 2-stream
         i += 3
     return 0 if sid is None else sid
 
-# test_uep.cpp reads symbol_size/blocks_per_body/overheads/classify: body
+# test_uep.cpp reads symbol_size/overheads/classify: body
 # content is round-tripped live through UepEncoder/UepDecoder rather than
 # pinned byte-wise (sliding-window envelopes have no Python reference), while
 # classify stays pinned against this mirror of the C++ classifier. 2-stream
 # since the airtime-balance-uep fold-in: sid 0 = BASE (critical NALs + any
 # VCL NAL type != 0), sid 1 = ENH (VCL NAL type 0, i.e. TRAIL_N).
-dump("uep.json", {"symbol_size": 64, "blocks_per_body": 4,
+dump("uep.json", {"symbol_size": 64,
                   "overheads": [1.00, 0.50],
                   "classify": [classify_frame(d) for _, d in frames]})
 
@@ -229,26 +218,6 @@ dump("profile.json", {"profiles": prof_cases,
                       "table": [{"ladder": p.svc_ladder,
                                  "ov": p.fec_overhead, "bw": p.bw}
                                 for p in rc_proto.DEFAULT_PROFILE_TABLE]})
-
-# --- sbi unpack ----------------------------------------------------------
-su_cases = []
-for bh in sbi_stream + sbi_flush:
-    body = bytes.fromhex(bh)
-    variants = [("clean", body)]
-    c1 = bytearray(body); c1[sbi.SBI_HDR_LEN + 2 + 3] ^= 0xFF  # 1st sub-blk payload
-    variants.append(("one_subblock_corrupt", bytes(c1)))
-    c2 = bytearray(body); c2[0] ^= 0xFF                        # header magic
-    variants.append(("header_corrupt", bytes(c2)))
-    for name, b in variants:
-        r = sbi.unpack(b, 75)
-        su_cases.append({"name": name, "body": hx(b), "block_payload": 75,
-                         "survivors": [hx(s) for s in r["survivors"]],
-                         "n_blocks": r["n_blocks"], "n_failed": r["n_failed"],
-                         "header_ok": r["header_ok"], "stream_id": r["stream_id"]})
-su_cases.append({"name": "short", "body": hx(b"\xb0\xf5\x00"), "block_payload": 75,
-                 "survivors": [], "n_blocks": 0, "n_failed": 0,
-                 "header_ok": False, "stream_id": 0})
-dump("sbi_unpack.json", {"cases": su_cases})
 
 # --- node (RxBody / CardStatus, NEW mabur wire format v0) -----------------
 def pack_rx_body(card_id, mono_us, rssi, snr, crc_ok, mac_seq, body, phy_valid=True):

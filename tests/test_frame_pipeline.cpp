@@ -6,7 +6,6 @@
 
 #include "frame_pipeline.h"
 #include "mabur/frame_wire.h"
-#include "mabur/sbi.h"
 #include "mabur/sw_wire.h"
 #include "mtest.h"
 
@@ -20,7 +19,6 @@ std::array<UepLayerCfg, 2> layers() {
     c.fec.symbol_size = 164;
     c.fec.window = 32;
     c.fec.overhead = 0.5;
-    c.blocks_per_body = 4;
   }
   return l;
 }
@@ -566,14 +564,14 @@ TEST(frame_pipeline_reset_vanish_counters_zeros_all_counters) {
   CHECK(f.pipe.self_idr_refused() == 0);
 }
 
-// ── enc_us passthrough + SBI patch round-trip (latency accounting)
+// ── enc_us passthrough + header patch round-trip (latency accounting)
 //
 // encode() latches the producer meta's enc_us so the hot-thread push site
 // can patch it into every body it just got back (maburd/hot_thread.cpp does this outside
-// FramePipeline, since the patch happens post-SBI-pack); a shed frame
+// FramePipeline, since the patch happens once the packet is built); a shed frame
 // returns before that latch and must leave the previous value untouched.
 
-TEST(frame_pipeline_last_enc_us_passthrough_and_sbi_patch_round_trips) {
+TEST(frame_pipeline_last_enc_us_passthrough_and_header_patch_round_trips) {
   UepEncoder enc(layers(), 15);
   FramePipeline pipe;
   auto buf = ring_buf(/*nal_type=*/1, /*tid=*/0, 900);
@@ -584,14 +582,11 @@ TEST(frame_pipeline_last_enc_us_passthrough_and_sbi_patch_round_trips) {
   CHECK(pipe.last_enc_us() == 7777);
   REQUIRE(!bodies.empty());
 
-  // layers()'s symbol_size is 164; block_payload = sw::kSwHeaderLen + 164,
-  // exactly what sbi_unpack needs to re-partition the body (test_sbi.cpp /
-  // uep_encoder.h's Layer ctor compute it the same way).
-  const int env_size = static_cast<int>(sw::kSwHeaderLen) + 164;
   for (auto& b : bodies) {
-    sbi_set_enc_us(b.body.data(), b.body.size(), pipe.last_enc_us());
-    auto r = sbi_unpack(b.body.data(), b.body.size(), env_size);
-    CHECK(r.enc_us == 7777);
+    sw::set_enc_us(b.body.data(), b.body.size(), pipe.last_enc_us());
+    sw::SwHeader h;
+    REQUIRE(sw::verify(b.body.data(), b.body.size(), &h));
+    CHECK(h.enc_us == 7777);
   }
 }
 

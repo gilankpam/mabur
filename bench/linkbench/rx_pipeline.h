@@ -1,6 +1,6 @@
 #pragma once
 // RX side of the bench: SBI bodies (from RadioFrontend's BodyQueue) →
-// stream filter → sbi_unpack → SwDecoder → bench-packet verification, with
+// stream filter → packet check → SwDecoder → bench-packet verification, with
 // cumulative counters snapshotted once a second by rx_main. Header-only and
 // devourer-free so the host e2e test drives it directly.
 #include <cstdint>
@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "bench_wire.h"
-#include "mabur/sbi.h"
 #include "mabur/sw_decoder.h"
 #include "tx_pipeline.h"  // FecParams
 
@@ -80,7 +79,7 @@ class RxPipeline {
 
   void on_body(const uint8_t* body, size_t len, uint16_t mac_seq, bool crc_ok,
                const uint8_t rssi[2], const int8_t snr[2], uint64_t now_ms) {
-    if (mabur::sbi_peek_stream_id(body, len) != kBenchStreamId) return;
+    if (mabur::sw::peek_sid(body, len) != kBenchStreamId) return;
     ++c_.frames;
     c_.air_bytes += kDot11HeaderLen + len;
     if (!crc_ok) {
@@ -123,12 +122,14 @@ class RxPipeline {
         have_mac_seq_ = true;
       }
     }
-    auto r = mabur::sbi_unpack(body, len, p_.envelope_len());
-    c_.sub_blocks += static_cast<uint64_t>(r.n_blocks);
-    c_.sub_crc_fail += static_cast<uint64_t>(r.n_failed);
-    for (auto& env : r.survivors)
-      for (auto& pkt : dec_.add_symbol(env.data(), env.size(), now_ms))
-        on_app_packet(pkt);
+    mabur::sw::SwHeader h;
+    ++c_.sub_blocks;
+    if (!mabur::sw::verify(body, len, &h)) {
+      ++c_.sub_crc_fail;
+      return;
+    }
+    for (auto& pkt : dec_.add_symbol(body, mabur::sw::kSwHeaderLen + h.symbol_size, now_ms))
+      on_app_packet(pkt);
   }
 
   // Drop stuck repair rows (rows it drops are NOT counted abandoned — the

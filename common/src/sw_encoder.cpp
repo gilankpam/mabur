@@ -101,6 +101,7 @@ void SwEncoder::seal_current(const SwEnvSink& sink) {
   if (cur_len_ < ss) std::memset(sym + cur_len_, 0, ss - cur_len_);
 
   sw::SwHeader h;
+  h.sid = cfg_.sid;
   h.repair = false;
   h.symbol_size = static_cast<uint16_t>(fs_);
   h.seq = next_seq_;
@@ -110,6 +111,7 @@ void SwEncoder::seal_current(const SwEnvSink& sink) {
     h.repair_key = sw::frame_key(frame_no_, static_cast<uint8_t>(frame_seals_), frame_r_);
   }
   sw::pack_header(env_buf_.data(), h);
+  sw::seal(env_buf_.data(), sw::kSwHeaderLen + fs_);
   sink(env_buf_.data(), sw::kSwHeaderLen + fs_);
 
   std::memcpy(ring_ + next_slot_ * stride_, sym, ss);
@@ -144,6 +146,7 @@ std::vector<uint8_t> SwEncoder::build_repair(uint32_t repair_key,
   const size_t ss = sym ? sym : static_cast<size_t>(cfg_.symbol_size);
   const size_t span = (ss + 15) & ~static_cast<size_t>(15);
   sw::SwHeader h;
+  h.sid = cfg_.sid;
   h.repair = true;
   h.frame = frame;
   h.symbol_size = static_cast<uint16_t>(ss);
@@ -168,6 +171,7 @@ std::vector<uint8_t> SwEncoder::build_repair(uint32_t repair_key,
     rows[i] = ring_ + ((start_slot + static_cast<size_t>(i)) % cap_) * stride_;
   gf::lincomb_rows(env.data() + off, rows, coeffs, window_len, span);
   env.resize(off + ss);
+  sw::seal(env.data(), env.size());
   return env;
 }
 

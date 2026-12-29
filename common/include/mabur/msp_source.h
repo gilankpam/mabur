@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <functional>
 #include "mabur/msp_dp.h"
-#include "mabur/sbi.h"
 #include "mabur/sw_encoder.h"
 
 namespace mabur {
@@ -55,7 +54,6 @@ class MspSource {
   MspParser parser_;
   MspScreen screen_;
   SwEncoder enc_;
-  SbiPacker packer_;
   uint64_t last_forward_ms_ = 0;
   bool have_forwarded_ = false;
   uint64_t snapshots_sent_ = 0, snapshots_gated_ = 0, truncated_ = 0;

@@ -131,10 +131,7 @@ void parse_radio(const Value& j, RadioCfg& r) {
 }
 
 void parse_fec(const Value& j, FecCfg& f) {
-  check_known_keys(j, {"blocks_per_packet", "base_overhead", "flush_ms", "feed_batch"}, "fec");
-  assign_if_present(j, "blocks_per_packet", f.blocks_per_packet, "fec");
-  if (f.blocks_per_packet != 1 && f.blocks_per_packet != 2 && f.blocks_per_packet != 4)
-    fail("fec.blocks_per_packet", "must be 1, 2 or 4");
+  check_known_keys(j, {"base_overhead", "flush_ms", "feed_batch"}, "fec");
   assign_if_present(j, "base_overhead", f.base_overhead, "fec");
   assign_if_present(j, "flush_ms", f.flush_ms, "fec");
   assign_if_present(j, "feed_batch", f.feed_batch, "fec");
@@ -590,7 +587,7 @@ void parse_air_clock(const Value& j, AirClockCfg& a) {
 }  // namespace
 
 std::array<UepLayerCfg, 2> Config::uep_layers() const {
-  return video_layers(fec.blocks_per_packet, fec.base_overhead);
+  return video_layers(fec.base_overhead);
 }
 
 Config load_config(const std::string& path, std::vector<std::string>* defaulted) {

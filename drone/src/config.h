@@ -10,7 +10,7 @@
 #include "mabur/link_key.h"
 #include "mabur/profile.h"
 #include "mabur/uep_encoder.h"
-#include "mabur/video_blocks.h"
+#include "mabur/uep_encoder.h"
 #include "venc_cfg.h"  // VencCfg, VENC_RING_NAME — plain C99, host-safe
 
 namespace mabur {
@@ -65,8 +65,7 @@ struct RadioCfg {
 struct FecCfg {
   // FEC blocks in one radio packet, both layers: 1, 2 or 4. The packet is
   // 1405 bytes at each, so more blocks means smaller ones.
-  int blocks_per_packet = 1;
-  int symbol_size() const { return video_symbol_size(blocks_per_packet); }
+  int symbol_size() const { return kVideoSymbolSize; }
   // Literal air overhead: the fraction of repair bytes over source bytes
   // actually put on air, not a scaled command value — no uep_layer_overhead
   // ladder translation. Default 0.5 matches the flattened reference ladder.

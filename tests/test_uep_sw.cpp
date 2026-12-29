@@ -12,12 +12,10 @@
 #include <vector>
 
 #include "frame_fixture.h"
-#include "mabur/sbi.h"
 #include "mabur/sw_wire.h"
 #include "mabur/frame_wire.h"
 #include "mabur/uep_decoder.h"
 #include "mabur/uep_encoder.h"
-#include "mabur/video_blocks.h"
 #include "mtest.h"
 
 using namespace mabur;
@@ -57,13 +55,10 @@ std::vector<uint8_t> make_unit(int stream, uint32_t frame_id, size_t paylen,
   return unit;
 }
 
-std::array<UepLayerCfg, 2> layers_for(int symbol_size, int bpb_base, int window) {
+std::array<UepLayerCfg, 2> layers_for(int symbol_size, int window) {
   std::array<UepLayerCfg, 2> layers{};
-  const int bpb[2] = {bpb_base, bpb_base * 2};
-  for (int s = 0; s < 2; ++s) {
+  for (int s = 0; s < 2; ++s)
     layers[static_cast<size_t>(s)].fec = SwConfig{symbol_size, window, 0.5};
-    layers[static_cast<size_t>(s)].blocks_per_body = bpb[s];
-  }
   return layers;
 }
 
@@ -120,17 +115,13 @@ double pct(const SimResult& r) {
                 : 0.0;
 }
 
-// Mixed per-layer geometry: stream 0 is the bench's critical-NAL config
-// (sym 164/bpb 4), stream 1 uses the "global" 1312-symbol config at
-// bpb 1 — the matrix burst_sim.cpp sweeps as "mixed-164/1312".
+// Mixed per-layer geometry: stream 0 with 164-byte symbols, stream 1 with
+// 1312-byte ones — the matrix burst_sim.cpp sweeps as "mixed-164/1312".
 std::array<UepLayerCfg, 2> mixed_layers() {
   std::array<UepLayerCfg, 2> layers{};
   const int sym[2] = {164, 1312};
-  const int bpb[2] = {4, 1};
-  for (int s = 0; s < 2; ++s) {
+  for (int s = 0; s < 2; ++s)
     layers[static_cast<size_t>(s)].fec = SwConfig{sym[s], 64, 0.5};
-    layers[static_cast<size_t>(s)].blocks_per_body = bpb[s];
-  }
   return layers;
 }
 
@@ -186,25 +177,22 @@ MixedResult run_mixed_sim(int n_pkts, uint64_t drop_start, uint64_t drop_count) 
   return r;
 }
 
-// Every SW envelope of one body, in wire order — a thin wrapper over
-// sbi_unpack so the frame-declaration tests below can walk a frame's
-// bodies and classify each envelope as a source or a frame-end repair.
-std::vector<sw::SwHeader> headers_of(const UepBody& b, int block_payload) {
-  std::vector<sw::SwHeader> out;
-  for (auto& env : sbi_unpack(b.body.data(), b.body.size(), block_payload).survivors) {
-    sw::SwHeader h;
-    if (sw::parse_header(env.data(), env.size(), &h)) out.push_back(h);
-  }
-  return out;
+// The header of one body's packet (none if the packet does not verify), so
+// the frame-declaration tests below can walk a frame's bodies and classify
+// each as a source or a frame-end repair.
+std::vector<sw::SwHeader> headers_of(const UepBody& b) {
+  sw::SwHeader h;
+  if (sw::verify(b.body.data(), b.body.size(), &h)) return {h};
+  return {};
 }
 
-// Shared shape check for a 150-source-symbol enh frame (layers_for(164, 4,
+// Shared shape check for a 150-source-symbol enh frame (layers_for(164,
 // 128), past its 128-symbol window): it goes out as two parts of 75 sources,
 // each followed by its own 38 repairs, which cover that part and nothing else.
-void expect_two_parts(const std::vector<UepBody>& bodies, int block_payload) {
+void expect_two_parts(const std::vector<UepBody>& bodies) {
   std::vector<sw::SwHeader> flat;
   for (auto& b : bodies) {
-    auto hs = headers_of(b, block_payload);
+    auto hs = headers_of(b);
     flat.insert(flat.end(), hs.begin(), hs.end());
   }
   REQUIRE(flat.size() == 2 * (75 + 38));
@@ -223,32 +211,30 @@ void expect_two_parts(const std::vector<UepBody>& bodies, int block_payload) {
 }  // namespace
 
 TEST(lossless_delivers_everything) {
-  auto r = run_sim(video_layers(1, 0.5), 1000, 0.0, 1);
+  auto r = run_sim(video_layers(0.5), 1000, 0.0, 1);
   CHECK(r.delivered == r.sent);
 }
 
 TEST(survives_random_frame_loss) {
-  for (int blocks : {1, 2, 4}) {
-    auto r = run_sim(video_layers(blocks, 0.5), 1000, 5.0, 1);
-    CHECK(pct(r) >= 99.5);
-  }
+  auto r = run_sim(video_layers(0.5), 1000, 5.0, 1);
+  CHECK(pct(r) >= 99.5);
 }
 
 TEST(survives_heavier_random_loss) {
-  auto r = run_sim(video_layers(1, 0.5), 1000, 10.0, 1);
+  auto r = run_sim(video_layers(0.5), 1000, 10.0, 1);
   CHECK(pct(r) >= 99.0);
 }
 
 TEST(survives_burst_loss) {
   // 1% loss events x 4-body bursts. A 30-packet frame has 15 repairs; only
   // the one-packet frames, gone whole in one burst, are beyond their own.
-  auto r = run_sim(video_layers(1, 0.5), 1000, 1.0, 4);
+  auto r = run_sim(video_layers(0.5), 1000, 1.0, 4);
   CHECK(pct(r) >= 99.0);
 }
 
 TEST(mixed_symbol_sizes_lossfree_delivery) {
   // 2000 frames round-robined across both layers of the mixed geometry
-  // (sym 164/1312, bpb 4/1, window 64), zero loss -> every layer must
+  // (sym 164/1312, window 64), zero loss -> every layer must
   // deliver exactly what it sent.
   auto r = run_mixed_sim(2000, /*drop_start=*/0, /*drop_count=*/0);
   for (int s = 0; s < 2; ++s) CHECK(r.delivered[s] == r.sent[s]);
@@ -256,14 +242,14 @@ TEST(mixed_symbol_sizes_lossfree_delivery) {
 
 TEST(mixed_symbol_sizes_burst_within_budget) {
   // Same traffic; drop 3 consecutive bodies once, mid-run. A frame survives
-  // losing fewer symbols than it has repairs: layer 1 (7 sources, 4 repairs,
-  // bpb 1) any 3 bodies, layer 0 (58 sources, 29 repairs, bpb 4) any 7.
+  // losing fewer packets than it has repairs: layer 1 (7 sources, 4
+  // repairs) and layer 0 (58 sources, 29 repairs) any 3 bodies.
   // Deterministic, fixed start index (not seeded random).
   auto r = run_mixed_sim(2000, /*drop_start=*/500, /*drop_count=*/3);
   for (int s = 0; s < 2; ++s) CHECK(r.delivered[s] == r.sent[s]);
 }
 
-// Single stream-1 pipeline (sym 1312 / bpb 1 / window 64) exposing the
+// Single stream-1 pipeline (sym 1312 / window 64) exposing the
 // decoder so we can assert the loss-accounting invariant, not just delivery.
 // Drops a fixed run of bodies starting at `drop_start`.
 struct AcctResult {
@@ -341,20 +327,19 @@ TEST(losses_in_a_running_stream_are_counted) {
 // frame's sources always close their body before the frame-end repairs
 // ship in one of their own: one lost body cannot take a frame's tail
 // sources together with the repairs that protect them.
-TEST(small_frame_end_repairs_cover_the_whole_frame_in_their_own_body) {
-  auto layers = layers_for(164, 4, 64);
+TEST(small_frame_end_repairs_cover_the_whole_frame_in_their_own_bodies) {
+  auto layers = layers_for(164, 64);
   UepEncoder enc(layers, 15);
   std::mt19937 rng(42);
   auto unit = make_unit(/*stream=*/1, 0, 30 * 156 - 8, rng);  // 30 symbols exactly
   auto bodies = enc.add_frame(1, unit.data(), unit.size(), 1000);
-  const int bp = static_cast<int>(sw::kSwHeaderLen) + 164;
 
   size_t n_src = 0, n_rep = 0;
   bool seen_repair = false;
   uint32_t last_src_seq = 0;
   std::vector<size_t> repair_body_sizes;
   for (auto& b : bodies) {
-    auto hs = headers_of(b, bp);
+    auto hs = headers_of(b);
     REQUIRE(!hs.empty());
     const bool is_repair = hs.front().repair;
     for (auto& h : hs) CHECK(h.repair == is_repair);  // no body mixes kinds
@@ -373,37 +358,33 @@ TEST(small_frame_end_repairs_cover_the_whole_frame_in_their_own_body) {
   }
   CHECK(n_src == 30);
   CHECK(n_rep == 15);  // ceil(30 * 0.5), all held: nothing spent mid-frame
-  REQUIRE(repair_body_sizes.size() == 2);
-  CHECK(repair_body_sizes[0] == 8);
-  CHECK(repair_body_sizes[1] == 7);
+  CHECK(repair_body_sizes.size() == 15);  // one packet a body
 }
 
 TEST(big_frame_goes_out_as_parts_with_their_own_repairs) {
-  auto layers = layers_for(164, 4, 128);
+  auto layers = layers_for(164, 128);
   UepEncoder enc(layers, 15);
   std::mt19937 rng(42);
   auto unit = make_unit(/*stream=*/1, 0, 150 * 156 - 8, rng);  // 150 symbols exactly
   auto bodies = enc.add_frame(1, unit.data(), unit.size(), 1000);
-  const int bp = static_cast<int>(sw::kSwHeaderLen) + 164;
-  expect_two_parts(bodies, bp);
+  expect_two_parts(bodies);
 }
 
 // A frame inside the window holds every repair to its end and each repair
 // covers exactly that frame, the next frame's too. A loss at the frame's HEAD
 // is what this buys: the tail rule's end batch would not reach it.
 TEST(frame_inside_the_cap_is_covered_whole_by_its_end_batch) {
-  auto layers = layers_for(164, 4, 128);
+  auto layers = layers_for(164, 128);
   UepEncoder enc(layers, 15);
   UepDecoder dec(layers);
   std::mt19937 rng(42);
-  const int bp = static_cast<int>(sw::kSwHeaderLen) + 164;
 
   auto unit = make_unit(/*stream=*/1, 0, 90 * 156 - 8, rng);  // 90 symbols exactly
   auto bodies = enc.add_frame(1, unit.data(), unit.size(), 1000);
   size_t n_rep = 0;
   bool seen_repair = false;
   for (auto& b : bodies) {
-    auto hs = headers_of(b, bp);
+    auto hs = headers_of(b);
     REQUIRE(!hs.empty());
     if (hs.front().repair) {
       seen_repair = true;
@@ -422,14 +403,14 @@ TEST(frame_inside_the_cap_is_covered_whole_by_its_end_batch) {
 
   auto unit2 = make_unit(/*stream=*/1, 1, 90 * 156 - 8, rng);
   auto bodies2 = enc.add_frame(1, unit2.data(), unit2.size(), 2000);
-  auto last = headers_of(bodies2.back(), bp);
+  auto last = headers_of(bodies2.back());
   REQUIRE(!last.empty());
   for (auto& h : last) { CHECK(h.repair); CHECK(h.window_len == 90); }
 }
 
 
 TEST(shed_frame_leaves_no_frame_state) {
-  auto layers = layers_for(164, 4, 128);
+  auto layers = layers_for(164, 128);
   UepEncoder enc(layers, 15);
   std::mt19937 rng(42);
   enc.set_shed(1, true);
@@ -439,27 +420,25 @@ TEST(shed_frame_leaves_no_frame_state) {
 
   auto unit = make_unit(/*stream=*/1, 1, 150 * 156 - 8, rng);
   auto bodies = enc.add_frame(1, unit.data(), unit.size(), 1000);
-  const int bp = static_cast<int>(sw::kSwHeaderLen) + 164;
-  expect_two_parts(bodies, bp);
+  expect_two_parts(bodies);
 }
 
 // The whole point of a frame-end batch in its own body: losing the body
 // carrying a frame's LAST sources must not lose the frame, because its
 // repairs ship in a body of their own, never bundled with those sources.
 TEST(late_loss_recovered_by_the_frame_end_batch) {
-  auto layers = layers_for(164, 4, 64);
+  auto layers = layers_for(164, 64);
   UepEncoder enc(layers, 15);
   UepDecoder dec(layers);
   std::mt19937 rng(42);
   auto unit = make_unit(/*stream=*/1, 0, 30 * 156 - 8, rng);  // 30 symbols exactly
   auto bodies = enc.add_frame(1, unit.data(), unit.size(), 1000);
-  const int bp = static_cast<int>(sw::kSwHeaderLen) + 164;
 
   // The last body whose envelopes are sources carries the frame's last
   // source(s).
   size_t drop_idx = bodies.size();
   for (size_t i = 0; i < bodies.size(); ++i) {
-    auto hs = headers_of(bodies[i], bp);
+    auto hs = headers_of(bodies[i]);
     REQUIRE(!hs.empty());
     if (!hs.front().repair) drop_idx = i;
   }

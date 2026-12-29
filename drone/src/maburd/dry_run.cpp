@@ -162,13 +162,8 @@ int run_dry_run(const Config& cfg, uint8_t start_ch, const std::string& in_path,
   // dry-run mode (repair emission order would depend on thread timing).
   UepEncoder uep(cfg.uep_layers(), cfg.fec.flush_ms);
 
-  // Probe stream: same FEC geometry as the enh layer
-  // (block_payload/bpb), so a probe body is the same wire size as a video
-  // body at that rung.
-  const auto probe_layer = cfg.uep_layers()[1];
-  ProbeSource probe_src(probe_layer.blocks_per_body,
-                        static_cast<int>(mabur::sw::kSwHeaderLen) + probe_layer.fec.symbol_size,
-                        std::random_device{}());
+  // Probe stream: a probe body is the size of a full video packet.
+  ProbeSource probe_src(mabur::kVideoSymbolSize, std::random_device{}());
 
   auto frames = read_frame_file(in_path);
   FramePipeline pipe;

@@ -57,7 +57,7 @@ namespace {
 struct NackState {
   NackResponder responder;
   std::vector<std::vector<uint8_t>> push_order;
-  explicit NackState(RealMode& m) : responder(m.retx_env_len, m.cfg.fec.blocks_per_packet) {}
+  explicit NackState(RealMode& m) : responder(m.retx_env_len) {}
 };
 
 }  // namespace

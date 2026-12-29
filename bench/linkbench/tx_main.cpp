@@ -49,7 +49,7 @@ struct Args {
   int mcs = 5;
   uint64_t bitrate_bps = 8'000'000;
   int time_s = 0;  // 0 = until SIGINT
-  FecParams fec;   // overhead/symbol_size/window/bpb defaults
+  FecParams fec;   // overhead/symbol_size/window defaults
   int size = 0;    // 0 = max_packet_size for the symbol size
   bool ldpc = false, stbc = false;
   std::string pwr_mode = "override";
@@ -114,7 +114,7 @@ struct Args {
 void usage(const char* argv0) {
   std::fprintf(stderr,
     "usage: %s --channel N [--bw 20|40] --mcs 0..7 --bitrate 8M [--time S]\n"
-    "  [--overhead 0.5] [--symbol-size 64] [--window 128] [--bpb 16]\n"
+    "  [--overhead 0.5] [--symbol-size 64] [--window 128]\n"
     "  [--size B] [--ldpc] [--stbc]\n"
     "  [--pwr-mode override|none|offset] [--pwr 0..63] [--pwr-offset-qdb Q]\n"
     "  [--usb-vid 0x0bda] [--usb-pid 0] [--tx-threads 4]\n"
@@ -149,7 +149,6 @@ bool parse_args(int argc, char** argv, Args* a) {
       if (a->fec.overhead <= 0) return false;
     }
     else if (k == "--symbol-size") { if (!next(&a->fec.symbol_size)) return false; }
-    else if (k == "--bpb") { if (!next(&a->fec.bpb)) return false; }
     else if (k == "--window") { if (!next(&a->fec.window)) return false; }
     else if (k == "--size") { if (!next(&a->size)) return false; }
     else if (k == "--ldpc") { a->ldpc = true; }
@@ -260,14 +259,13 @@ uint64_t mono_us() {
 
 // Estimated over-the-air bytes per app payload byte at this geometry:
 // sliding-window expansion (1 repair symbol per source symbol per unit of
-// overhead) × (per-symbol wire cost + per-body overhead share) over app
-// bytes per symbol. Banner-grade math, not an airtime model.
+// overhead) × (packet + per-frame radio overhead) over app bytes per
+// symbol. Banner-grade math, not an airtime model.
 double air_factor(const FecParams& f, int app_size, size_t radiotap_len) {
   const double expansion = 1.0 + f.overhead;
-  const double sym_wire = 2.0 + f.envelope_len();
-  const double per_body =
-      7.0 + kDot11HeaderLen + static_cast<double>(radiotap_len) + 4.0;  // +FCS
-  const double body_share = per_body / f.bpb;
+  const double sym_wire = f.envelope_len();
+  const double body_share =
+      kDot11HeaderLen + static_cast<double>(radiotap_len) + 4.0;  // +FCS
   const double app_per_symbol = static_cast<double>(f.symbol_size) *
       (static_cast<double>(app_size) / (app_size + 2.0));
   return expansion * (sym_wire + body_share) / app_per_symbol;
@@ -319,11 +317,11 @@ int main(int argc, char** argv) {
   std::fprintf(stderr,
                "linkbench-tx: ch %d bw %d mcs %d %s%sbitrate %.2f Mbps app "
                "(~%.2f Mbps air, factor %.2f)\n"
-               "  fec window=%d overhead=%.2f symbol=%d bpb=%d size=%d "
+               "  fec window=%d overhead=%.2f symbol=%d size=%d "
                "pwr-mode=%s pwr=%d gf256=%s\n",
                a.channel, a.bw, a.mcs, a.ldpc ? "ldpc " : "", a.stbc ? "stbc " : "",
                a.bitrate_bps / 1e6, a.bitrate_bps / 1e6 * afac, afac,
-               a.fec.window, a.fec.overhead, a.fec.symbol_size, a.fec.bpb,
+               a.fec.window, a.fec.overhead, a.fec.symbol_size,
                a.size, a.pwr_mode.c_str(), a.pwr,
                mabur::gf::backend());
   std::fprintf(stderr, "  tx-threads %d (URBs in flight)\n", a.tx_threads);

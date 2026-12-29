@@ -70,7 +70,7 @@ class SwDecoder {
   // config-mismatched envelopes are counted and dropped, never applied.
   // clean: the carrying body's FCS verdict (ArrivalTracker::on_source);
   // decode is identical either way, only arr_salvage_only depends on it.
-  // retx: the carrying body is a NACK retransmit (kSbiRetxMark). It fixes
+  // retx: the carrying body is a NACK retransmit (kRetxMark). It fixes
   // the video only: never touches the arrival
   // tracker, counts syms_retx (not delivered, not recovered), and a retx of
   // a seq already known changes nothing.

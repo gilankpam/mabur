@@ -9,7 +9,7 @@ import argparse, os, random, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools", "pyref"))
-import sbi, sw_fec  # noqa: E402
+import sw_fec  # noqa: E402
 
 FRAG_HDR = struct.Struct("<HHH")     # seq, idx, count
 FRAME_HDR = struct.Struct("<HBBI")   # frame_id, flags, slice_rows, pts_us
@@ -119,7 +119,6 @@ def main():
     frames = read_frames(a.frames)
     rng = random.Random(a.seed)
     decs = {s: sw_fec.SwDecoder(symbol_size=a.symbol_size[s]) for s in range(2)}
-    env_size = {s: sw_fec.SW_HDR_LEN + a.symbol_size[s] for s in range(2)}
     reasm, reasm_n, recovered, per_stream_in = {}, {}, [], {s: 0 for s in range(2)}
 
     if a.expect_mcs is not None:  # RCF-application check: HT radiotap MCS byte is
@@ -131,7 +130,7 @@ def main():
             if a.stream is not None:
                 fc = fr[rl:rl + 1]  # frame control byte (slice for truncation safety)
                 header_len = 26 if fc == b"\x88" else 24  # QoS-Data vs legacy probe-req
-                sid = sbi.peek_stream_id(fr[rl + header_len:])
+                sid = sw_fec.peek_sid(fr[rl + header_len:])
                 if sid != a.stream: continue
             checked += 1
             if fr[12] != a.expect_mcs: bad += 1
@@ -140,12 +139,12 @@ def main():
 
     for fr in frames:
         _, body = strip_to_body(fr)
-        sid = sbi.peek_stream_id(body)
+        sid = sw_fec.peek_sid(body)
         if sid is None or sid < 0 or sid > 1: continue
         per_stream_in[sid] += 1
         if a.drop_pct and rng.random() * 100 < a.drop_pct: continue
-        r = sbi.unpack(body, env_size[sid])
-        for env in r["survivors"]:
+        env = sw_fec.verify(body)
+        for env in [env] if env else []:
             for frag in decs[sid].add_symbol(env):
                 if len(frag) < FRAG_HDR.size: continue
                 seq, idx, n = FRAG_HDR.unpack_from(frag)

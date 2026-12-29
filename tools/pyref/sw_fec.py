@@ -6,10 +6,48 @@ no randomness, no time."""
 import struct
 
 M64 = (1 << 64) - 1
-SW_MAGIC = 0xF541
-SW_HDR = struct.Struct("<HBHIBI")  # magic, flags, symbol_size, seq, window_len, repair_key
-SW_HDR_LEN = 14
+SW_MAGIC = 0xF5C1
+# magic, q_ms, enc_us, air_ms, crc, sid, flags, symbol_size, seq, window_len, repair_key
+SW_HDR = struct.Struct("<HHHHHBBHIBI")
+SW_HDR_LEN = 23
+SW_CRC_OFF, SW_CRC_FROM = 8, 10   # crc16_ccitt over byte 10 to the symbol's end
 FLAG_REPAIR = 0x01
+RETX_MARK = 0x80
+STREAM_ID_MASK = 0x7F
+
+
+def crc16_ccitt(data, crc=0xFFFF):
+    for b in data:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+def pack(sid, flags, seq, wl, key, sym):
+    """One packet: header (durations zero) + symbol, sealed."""
+    pkt = bytearray(SW_HDR.pack(SW_MAGIC, 0, 0, 0, 0, sid, flags, len(sym), seq, wl, key) + bytes(sym))
+    struct.pack_into("<H", pkt, SW_CRC_OFF, crc16_ccitt(pkt[SW_CRC_FROM:]))
+    return bytes(pkt)
+
+
+def peek_sid(body):
+    """Stream id (low 7 bits), or None on a short or bad-magic header."""
+    if len(body) < SW_HDR_LEN or struct.unpack_from("<H", body)[0] != SW_MAGIC:
+        return None
+    return body[10] & STREAM_ID_MASK
+
+
+def verify(body):
+    """The packet (trailing bytes cut) if it is whole and its checksum holds, else None."""
+    if peek_sid(body) is None:
+        return None
+    n = SW_HDR_LEN + struct.unpack_from("<H", body, 12)[0]
+    if n == SW_HDR_LEN or len(body) < n:
+        return None
+    if struct.unpack_from("<H", body, SW_CRC_OFF)[0] != crc16_ccitt(body[SW_CRC_FROM:n]):
+        return None
+    return bytes(body[:n])
 
 # --- GF(2^8), primitive polynomial 0x11D (matches mabur::gf) -------------
 _EXP = [0] * 512
@@ -59,8 +97,8 @@ def repair_coeffs(key, n):
 
 
 class SwEncoder:
-    def __init__(self, symbol_size=64, window=128, overhead=0.25, initial_seq=0):
-        self.ss, self.window, self.overhead = symbol_size, window, overhead
+    def __init__(self, symbol_size=64, window=128, overhead=0.25, initial_seq=0, sid=0):
+        self.ss, self.window, self.overhead, self.sid = symbol_size, window, overhead, sid
         self.ring = []          # last <=window sealed payloads
         self.cur = bytearray()
         self.next_seq = initial_seq
@@ -72,7 +110,7 @@ class SwEncoder:
         if not self.cur:
             return
         self.cur += bytes(self.ss - len(self.cur))
-        out.append(SW_HDR.pack(SW_MAGIC, 0, self.ss, self.next_seq, 0, 0) + bytes(self.cur))
+        out.append(pack(self.sid, 0, self.next_seq, 0, 0, self.cur))
         self.ring.append(bytes(self.cur))
         self.cur = bytearray()
         if len(self.ring) > self.window:
@@ -93,7 +131,7 @@ class SwEncoder:
         for c, sym in zip(repair_coeffs(key, wl), self.ring):
             _lincomb(acc, sym, c)
         self.tail_pending = False
-        return SW_HDR.pack(SW_MAGIC, FLAG_REPAIR, self.ss, ws, wl, key) + bytes(acc)
+        return pack(self.sid, FLAG_REPAIR, ws, wl, key, acc)
 
     def add_packet(self, pkt):
         out = []
@@ -181,7 +219,7 @@ class SwDecoder:
         out = []
         if len(env) < SW_HDR_LEN:
             return out
-        magic, flags, ss, seq, wl, key = SW_HDR.unpack_from(env)
+        magic, _q, _e, _a, _crc, _sid, flags, ss, seq, wl, key = SW_HDR.unpack_from(env)
         # A symbol may be cut short on the wire: the bytes left out are zero.
         if magic != SW_MAGIC or not 0 < ss <= self.ss or len(env) != SW_HDR_LEN + ss:
             return out

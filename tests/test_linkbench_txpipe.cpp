@@ -1,7 +1,7 @@
 #include "mtest.h"
 #include "bench_wire.h"
 #include "tx_pipeline.h"
-#include "mabur/sbi.h"
+#include "mabur/sw_wire.h"
 using namespace linkbench;
 
 // SwEncoder seals a symbol LAZILY when the next packet doesn't fit — the
@@ -71,31 +71,25 @@ TEST(txpipe_overhead_half_credits_repair_every_two_seals) {
   CHECK(tx.repairs_sent() == 5);       // tail_repair_pending_ stays cleared
 }
 
-// Bodies form once bpb envelopes accumulate (SbiPacker), independent of the
-// source/repair split — a run producing bpb-worth of envelopes yields
-// exactly one body.
-TEST(txpipe_body_forms_when_bpb_envelopes_accumulate) {
+// Every packet the encoder seals is one body on the bench stream.
+TEST(txpipe_each_packet_is_a_body) {
   FecParams p;
-  p.bpb = 12;
-  p.overhead = 0.0;  // envelope count == source count, easy to hit bpb exactly
+  p.overhead = 0.0;
   TxPipeline tx(p);
   std::vector<std::vector<uint8_t>> out;
-  // 13 packets -> 12 sources (lazy seal), landing exactly on bpb=12.
+  // 13 packets -> 12 sources (lazy seal).
   for (uint32_t s = 0; s < 13; ++s) {
     auto pkt = build_bench_packet(s, 62);
     tx.add_packet(pkt.data(), pkt.size(), out);
   }
-  REQUIRE(out.size() == 1);
+  REQUIRE(out.size() == 12);
   CHECK(tx.sources_sent() == 12);
-  // 13-byte SBI header + 12 × (2-byte crc + envelope_len bytes)
-  CHECK(out[0].size() == static_cast<size_t>(mabur::SBI_HDR_LEN) +
-                              12u * (2u + static_cast<size_t>(p.envelope_len())));
-  CHECK(mabur::sbi_peek_stream_id(out[0].data(), out[0].size()) == kBenchStreamId);
+  CHECK(out[0].size() == static_cast<size_t>(p.envelope_len()));
+  CHECK(mabur::sw::peek_sid(out[0].data(), out[0].size()) == kBenchStreamId);
 }
 
 TEST(txpipe_flush_drains_everything) {
   FecParams p;
-  p.bpb = 12;
   TxPipeline tx(p);
   std::vector<std::vector<uint8_t>> out;
   for (uint32_t s = 0; s < 20; ++s) {
@@ -104,13 +98,11 @@ TEST(txpipe_flush_drains_everything) {
   }
   tx.flush(out);
   REQUIRE(!out.empty());
-  size_t envs = 0;
   for (auto& b : out) {
-    auto r = mabur::sbi_unpack(b.data(), b.size(), p.envelope_len());
-    CHECK(r.header_ok);
-    envs += r.survivors.size();
+    mabur::sw::SwHeader h;
+    CHECK(mabur::sw::verify(b.data(), b.size(), &h));
   }
-  CHECK(envs == tx.sources_sent() + tx.repairs_sent());
+  CHECK(out.size() == tx.sources_sent() + tx.repairs_sent());
 }
 
 TEST(txpipe_oversize_packet_counted_not_crashed) {

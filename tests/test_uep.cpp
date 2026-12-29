@@ -10,17 +10,14 @@
 #include "mabur/uep_decoder.h"
 #include "mabur/uep_encoder.h"
 #include "mabur/nal.h"
-#include "mabur/sbi.h"
 using namespace mabur;
 
 namespace {
-std::array<UepLayerCfg, 2> make_layers(int symbol_size, int blocks_per_body,
-                                        const std::vector<double>& overheads) {
+std::array<UepLayerCfg, 2> make_layers(int symbol_size, const std::vector<double>& overheads) {
   std::array<UepLayerCfg, 2> layers;
   for (int sid = 0; sid < 2; ++sid) {
     layers[static_cast<size_t>(sid)].fec =
         SwConfig{symbol_size, 128, overheads[static_cast<size_t>(sid)]};
-    layers[static_cast<size_t>(sid)].blocks_per_body = blocks_per_body;
   }
   return layers;
 }
@@ -33,11 +30,10 @@ std::array<UepLayerCfg, 2> make_layers(int symbol_size, int blocks_per_body,
 TEST(uep_encoder_round_trips_fixture_through_decoder) {
   auto j = mtest::load_json(std::string(MABUR_VECTOR_DIR) + "/uep.json");
   int symbol_size = j["symbol_size"].get<int>();
-  int blocks_per_body = j["blocks_per_body"].get<int>();
   std::vector<double> overheads;
   for (auto& o : j["overheads"]) overheads.push_back(o.get<double>());
 
-  auto layers = make_layers(symbol_size, blocks_per_body, overheads);
+  auto layers = make_layers(symbol_size, overheads);
   UepEncoder enc(layers, /*flush_ms=*/1'000'000'000ULL);
   UepDecoder dec(layers);
 
@@ -89,7 +85,7 @@ TEST(set_overhead_is_literal_per_layer) {
 
 TEST(uep_set_shed_drops_stream_and_counts) {
   std::vector<double> overheads = {1.0, 0.75};
-  auto layers = make_layers(64, 4, overheads);
+  auto layers = make_layers(64, overheads);
   UepEncoder enc(layers, /*flush_ms=*/1'000'000'000ULL);
   enc.set_shed(1, true);
 
@@ -111,14 +107,13 @@ TEST(uep_set_shed_drops_stream_and_counts) {
 }
 
 TEST(uep_poll_has_nothing_to_seal_after_a_frame) {
-  // add_frame seals the window AND flushes the SBI group at frame end, so a
-  // synchronous encoder has no tail left for the idle flush to find. This is
+  // add_frame seals the window at frame end, so the
+  // encoder has no tail left for the idle flush to find. This is
   // the guard on that contract: were the frame-end seal dropped, the frame's
   // tail would surface here (one flush_ms later) instead of on the wire
-  // immediately. poll() itself stays live for the async FEC worker, whose
-  // repair envelopes surface at a later drain (see test_uep_sw).
+  // immediately.
   std::vector<double> overheads = {1.0, 0.75};
-  auto layers = make_layers(64, 4, overheads);
+  auto layers = make_layers(64, overheads);
   const int flush_ms = 15;
   UepEncoder enc(layers, flush_ms);
 
@@ -127,8 +122,8 @@ TEST(uep_poll_has_nothing_to_seal_after_a_frame) {
   auto sealed = enc.add_frame(1, unit.data(), unit.size(), 0);
   REQUIRE(!sealed.empty());
   CHECK(sealed[0].stream_id == 1);
-  // Sealed body carries a source envelope: sw::kSwHeaderLen + symbol_size.
-  CHECK(sealed[0].body.size() >= SBI_HDR_LEN + 2 + mabur::sw::kSwHeaderLen);
+  // A sealed body is one packet: header + symbol.
+  CHECK(sealed[0].body.size() > mabur::sw::kSwHeaderLen);
 
   CHECK(enc.poll(flush_ms - 1).empty());
   CHECK(enc.poll(flush_ms + 1).empty());
@@ -143,7 +138,7 @@ TEST(uep_add_frame_sink_streams_bodies_incrementally) {
   // their random initial seq, so equivalence is pinned on count, stream_id
   // and size per body, plus a full decoder round-trip of the sink output.
   std::vector<double> overheads = {1.0, 0.75};
-  auto layers = make_layers(64, 4, overheads);
+  auto layers = make_layers(64, overheads);
   UepEncoder enc_vec(layers, /*flush_ms=*/1'000'000'000ULL);
   UepEncoder enc_sink(layers, /*flush_ms=*/1'000'000'000ULL);
   UepDecoder dec(layers);

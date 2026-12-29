@@ -33,6 +33,7 @@ struct SwConfig {
   int symbol_size = 64;
   int window = 128;
   double overhead = 0.25;  // repair symbols per source symbol
+  uint8_t sid = 0;         // stream id written in every packet
   int max_packet_size() const { return symbol_size - 2; }
 };
 

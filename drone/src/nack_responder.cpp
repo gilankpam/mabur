@@ -8,10 +8,7 @@
 
 namespace mabur {
 
-NackResponder::NackResponder(size_t env_len, int base_blocks_per_body)
-    : env_len_(env_len),
-      packer_(static_cast<int>(env_len), base_blocks_per_body, static_cast<uint8_t>(0 | kSbiRetxMark)),
-      env_(env_len) {}
+NackResponder::NackResponder(size_t env_len) : env_len_(env_len), env_(env_len) {}
 
 NackResponder::Tally NackResponder::answer(const rc::Nack& n, const AppliedOp* op, const AirClockCfg& air,
                                            const NackDroneCfg& cfg, uint64_t now_us, const RetxRing& ring,
@@ -37,12 +34,10 @@ NackResponder::Tally NackResponder::answer(const rc::Nack& n, const AppliedOp* o
       size_t n = env_.size();
       if (sw::parse_header(env_.data(), env_.size(), &h) && h.symbol_size > 0)
         n = std::min(n, sw::kSwHeaderLen + static_cast<size_t>(h.symbol_size));
-      auto body = packer_.add_one(env_.data(), n);
-      if (!body.empty()) out.push_back(std::move(body));
+      sw::mark_retx(env_.data(), n);
+      out.emplace_back(env_.begin(), env_.begin() + static_cast<long>(n));
     }
   }
-  auto tail = packer_.flush_one();
-  if (!tail.empty()) out.push_back(std::move(tail));
   std::reverse(out.begin(), out.end());
   if (twice) {
     // The second pass copies the first; reserve first so push_back never

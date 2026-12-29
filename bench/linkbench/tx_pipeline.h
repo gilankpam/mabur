@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "bench_wire.h"
-#include "mabur/sbi.h"
 #include "mabur/sw_encoder.h"
 #include "mabur/sw_wire.h"
 
@@ -19,13 +18,13 @@ struct FecParams {
   double overhead = 0.5;  // repair symbols per source symbol (wfb-ng default)
   int symbol_size = 64;
   int window = 128;  // sliding-window repair span, in symbols
-  int bpb = 16;       // envelopes per SBI body
 
   mabur::SwConfig sw() const {
     mabur::SwConfig c;
     c.symbol_size = symbol_size;
     c.window = window;
     c.overhead = overhead;
+    c.sid = kBenchStreamId;
     return c;
   }
   int envelope_len() const {
@@ -41,26 +40,17 @@ class TxPipeline {
   // get read as stale (final-review Critical, see sw_encoder.h).
   explicit TxPipeline(const FecParams& p, uint32_t initial_seq = 0)
       : p_(p),
-        sw_(p.sw(), initial_seq),
-        packer_(p.envelope_len(), p.bpb, kBenchStreamId) {}
+        sw_(p.sw(), initial_seq) {}
 
-  // Feeds one app packet; appends any completed SBI bodies to out.
+  // Feeds one app packet; appends the packets it completes to out.
   void add_packet(const uint8_t* data, size_t len,
                   std::vector<std::vector<uint8_t>>& out) {
-    auto envs = sw_.add_packet(data, len);
-    for (auto& env : envs)
-      for (auto& b : packer_.add(env.data(), env.size()))
-        out.push_back(std::move(b));
+    for (auto& env : sw_.add_packet(data, len)) out.push_back(std::move(env));
   }
 
-  // Seals the pending partial symbol (and its tail repair, if one is due)
-  // and drains the packer.
+  // Seals the pending partial symbol (and its tail repair, if one is due).
   void flush(std::vector<std::vector<uint8_t>>& out) {
-    auto envs = sw_.flush();
-    for (auto& env : envs)
-      for (auto& b : packer_.add(env.data(), env.size()))
-        out.push_back(std::move(b));
-    for (auto& b : packer_.flush()) out.push_back(std::move(b));
+    for (auto& env : sw_.flush()) out.push_back(std::move(env));
   }
 
   uint64_t sources_sent() const { return sw_.sources_out(); }
@@ -70,7 +60,6 @@ class TxPipeline {
  private:
   FecParams p_;
   mabur::SwEncoder sw_;
-  mabur::SbiPacker packer_;
 };
 
 }  // namespace linkbench

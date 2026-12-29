@@ -136,7 +136,6 @@ int main() {
     std::array<UepLayerCfg, 2> layers{};
     for (int s = 0; s < 2; ++s) {
       layers[s].fec = SwConfig{332, 32, 0.5};
-      layers[s].blocks_per_body = 4;
     }
     UepEncoder enc(layers, 15);
     const size_t kFrameBytes = 38000;
@@ -178,7 +177,6 @@ int main() {
     std::array<UepLayerCfg, 2> layers{};
     for (int s = 0; s < 2; ++s) {
       layers[s].fec = SwConfig{164, 128, 0.75};
-      layers[s].blocks_per_body = 8;
     }
     UepEncoder enc(layers, 15);
     const size_t kFrameBytes = 14000;

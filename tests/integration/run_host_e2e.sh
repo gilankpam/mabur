@@ -24,7 +24,7 @@ trap 'rm -rf "$TMP"' EXIT
 echo "== clean pipe: all reachable frames must reconstruct byte-exact =="
 "$MABURD" -c bundle/mabur.default.toml --dry-run --in "$FIX" --out "$TMP/f0.bin"
 python3 tools/bench/decode_bodies.py --frames "$TMP/f0.bin" --fixture "$FIX" \
-  --symbol-size 1376,1376 --max-stream 0
+  --symbol-size 1382,1382 --max-stream 0
 
 echo "== 20% body loss: critical stream must still fully deliver =="
 "$MABURD" -c bundle/mabur.default.toml --dry-run --in "$FIX" --out "$TMP/f1.bin"
@@ -33,7 +33,7 @@ echo "== 20% body loss: critical stream must still fully deliver =="
 # source body and two repairs, so a roll that takes all three loses the frame.
 # That is a genuine capacity edge, not a decoder bug.
 python3 tools/bench/decode_bodies.py --frames "$TMP/f1.bin" --fixture "$FIX" \
-  --symbol-size 1376,1376 --drop-pct 20 --seed 1 --min-critical 1.0 --max-stream 0
+  --symbol-size 1382,1382 --drop-pct 20 --seed 1 --min-critical 1.0 --max-stream 0
 
 echo "== RCF application: profile HT mcs4 after frame 1 changes BASE radiotap MCS =="
 python3 - "$TMP/rc.bin" <<'EOF'
@@ -56,18 +56,16 @@ EOF
 # same-rate pairs -- both slots ride the scored mcs, no rate
 # split), while the sid-1 (enh) share, now unshed once the RCF lands, rides
 # alongside on its own stream at the same mcs. --after 9 skips exactly the
-# IDR's bodies: this fixture's ~3 kB IDR access unit is 3 source bodies of
-# one 1376-byte block, plus 6 repair bodies at the 2.0 overhead in force
-# before the RCF lands (verified empirically against this exact
-# fixture+config; another fec.blocks_per_packet would need to re-derive this
-# count). --stream 0 keeps the mcs check scoped to BASE, since ENH rides a
+# IDR's bodies: this fixture's ~3 kB IDR access unit is 3 source bodies,
+# plus 6 repair bodies at the 2.0 overhead in force before the RCF lands
+# (verified empirically against this exact fixture+config). --stream 0 keeps the mcs check scoped to BASE, since ENH rides a
 # different mcs derivation entirely.
 python3 tools/bench/decode_bodies.py --frames "$TMP/f2.bin" --fixture "$FIX" \
-  --symbol-size 1376,1376 --expect-mcs 4 --stream 0 --after 9
+  --symbol-size 1382,1382 --expect-mcs 4 --stream 0 --after 9
 
 echo "== full 2-stream recovery: all 13 frames byte-exact post-RCF =="
 python3 tools/bench/decode_bodies.py --frames "$TMP/f2.bin" --fixture "$FIX" \
-  --symbol-size 1376,1376
+  --symbol-size 1382,1382
 
 echo "== f2.bin RCF carries probe_profile 0xFF: no probe stream at all =="
 python3 - "$TMP/f2.bin" <<'PYCHK'
@@ -81,7 +79,7 @@ with open(sys.argv[1], "rb") as f:
 def sid_mcs(fr):
     (rl,) = struct.unpack_from("<H", fr, 2)
     body = fr[rl + 26:]
-    sid = body[3] if len(body) > 10 and body[:2] == b"\xb0\xf5" else -1
+    sid = body[10] if len(body) > 10 and body[:2] == b"\xc1\xf5" else -1
     return sid, fr[12]
 seq = [sid_mcs(fr) for fr in frames]
 assert 5 not in {s for s, _ in seq}, "sid-5 probe body emitted with probe_profile 0xFF"
@@ -114,7 +112,7 @@ with open(sys.argv[1], "rb") as f:
 def sid_mcs(fr):
     (rl,) = struct.unpack_from("<H", fr, 2)
     body = fr[rl + 26:]
-    sid = body[3] if len(body) > 10 and body[:2] == b"\xb0\xf5" else -1
+    sid = body[10] if len(body) > 10 and body[:2] == b"\xc1\xf5" else -1
     return sid, fr[12]
 seq = [sid_mcs(fr) for fr in frames]
 # Probe per AU: every video AU's burst -- sid 0 (base) and

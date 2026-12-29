@@ -183,9 +183,7 @@ void tx_writer_loop(RealMode& m) {
   auto make_cal_cfg = [&](bool ldpc) {
     CalSweepCfg c;
     c.ldpc = ldpc;
-    c.capacity_frame_len =
-        13 + static_cast<size_t>(m.cfg.fec.blocks_per_packet) *
-                 (16 + static_cast<size_t>(m.cfg.fec.symbol_size()));
+    c.capacity_frame_len = mabur::sw::kSwHeaderLen + static_cast<size_t>(m.cfg.fec.symbol_size());
     return c;
   };
   bool cal_ldpc = m.live_ldpc.load(std::memory_order_acquire);
@@ -481,7 +479,7 @@ void tx_writer_loop(RealMode& m) {
     const uint64_t pop_us = now_steady_us();
     for (auto& b : batch) {
       const uint32_t w = mabur::q_wait_ms(b.enqueued_ms, pop_ms);
-      mabur::sbi_set_q_ms(b.body.data(), b.body.size(), static_cast<uint16_t>(w));
+      mabur::sw::set_q_ms(b.body.data(), b.body.size(), static_cast<uint16_t>(w));
       uint32_t prev = m.txq_wait_max_ms.load(std::memory_order_relaxed);
       while (w > prev && !m.txq_wait_max_ms.compare_exchange_weak(prev, w)) {}
       if (b.pushed_us && pop_us > b.pushed_us) {

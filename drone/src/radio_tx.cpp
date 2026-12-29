@@ -4,7 +4,7 @@
 
 #include "RadiotapBuilder.h"
 #include "TxMode.h"
-#include "mabur/sbi.h"
+#include "mabur/sw_wire.h"
 
 namespace mabur {
 

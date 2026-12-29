@@ -17,7 +17,6 @@
 #include "config.h"
 #include "mabur/rc_proto.h"
 #include "mabur/retx_ring.h"
-#include "mabur/sbi.h"
 #include "nack_bucket.h"
 #include "rc_agent.h"
 
@@ -27,7 +26,7 @@ class NackResponder {
  public:
   struct Tally { uint64_t syms = 0, refused = 0, miss = 0; };
 
-  NackResponder(size_t env_len, int base_blocks_per_body);
+  explicit NackResponder(size_t env_len);
 
   // Answers a verified request. op == nullptr (no op applied yet) keeps the
   // bucket's depth and refills at rate 0. *push_order is cleared, then holds
@@ -40,7 +39,6 @@ class NackResponder {
  private:
   size_t env_len_;
   TokenBucket bucket_{64.0};  // re-sized from the op at every refill
-  SbiPacker packer_;
   std::vector<uint8_t> env_;
 };
 

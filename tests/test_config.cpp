@@ -575,41 +575,15 @@ TEST(uep_layers_overhead_is_literal_base_overhead) {
   CHECK(layers[1].fec.overhead == cfg.fec.base_overhead);
 }
 
-TEST(fec_blocks_per_packet_defaults_to_one_and_sets_both_layers) {
-  const struct { const char* toml; int blocks, symbol_size; } cases[] = {
-      {"[fec]\n", 1, 1376},
-      {"[fec]\nblocks_per_packet = 1\n", 1, 1376},
-      {"[fec]\nblocks_per_packet = 2\n", 2, 680},
-      {"[fec]\nblocks_per_packet = 4\n", 4, 332},
-  };
-  for (const auto& c : cases) {
-    auto path = write_temp_toml(c.toml);
-    const Config cfg = load_config(path.string());
-    CHECK(cfg.fec.blocks_per_packet == c.blocks);
-    CHECK(cfg.fec.symbol_size() == c.symbol_size);
-    for (const auto& layer : cfg.uep_layers()) {
-      CHECK(layer.fec.symbol_size == c.symbol_size);
-      CHECK(layer.fec.window == 128);
-      CHECK(layer.blocks_per_body == c.blocks);
-    }
-    std::filesystem::remove(path);
+TEST(fec_symbol_is_the_video_symbol_on_both_layers) {
+  auto path = write_temp_toml("[fec]\n");
+  const Config cfg = load_config(path.string());
+  CHECK(cfg.fec.symbol_size() == kVideoSymbolSize);
+  for (const auto& layer : cfg.uep_layers()) {
+    CHECK(layer.fec.symbol_size == kVideoSymbolSize);
+    CHECK(layer.fec.window == 128);
   }
-}
-
-TEST(fec_blocks_per_packet_takes_only_1_2_4) {
-  const struct { const char* value; const char* why; } cases[] = {
-      {"0", "must be 1, 2 or 4"},  {"3", "must be 1, 2 or 4"},
-      {"5", "must be 1, 2 or 4"},  {"8", "must be 1, 2 or 4"},
-      {"-1", "must be 1, 2 or 4"}, {"\"two\"", "wrong type"},
-      {"2.0", "wrong type"},
-  };
-  for (const auto& c : cases) {
-    auto path = write_temp_toml(std::string("[fec]\nblocks_per_packet = ") + c.value + "\n");
-    const std::string msg = what_of([&] { (void)load_config(path.string()); });
-    CHECK(msg.find("fec.blocks_per_packet: ") != std::string::npos);
-    CHECK(msg.find(c.why) != std::string::npos);
-    std::filesystem::remove(path);
-  }
+  std::filesystem::remove(path);
 }
 
 TEST(removed_fec_keys_are_refused_by_name) {
@@ -617,6 +591,7 @@ TEST(removed_fec_keys_are_refused_by_name) {
       {"symbol_size = 332", "fec.symbol_size: unknown key"},
       {"window = 64", "fec.window: unknown key"},
       {"blocks_per_body = [4, 4]", "fec.blocks_per_body: unknown key"},
+      {"blocks_per_packet = 1", "fec.blocks_per_packet: unknown key"},
   };
   for (const auto& c : cases) {
     auto path = write_temp_toml(std::string("[fec]\n") + c.line + "\n");
@@ -1200,14 +1175,14 @@ TEST(air_clock_unknown_key_throws) {
 // ---- TOML config --------------------------------------------------------
 
 TEST(load_config_reports_defaulted_keys) {
-  auto path = write_temp_toml("[fec]\nblocks_per_packet = 2\n");
+  auto path = write_temp_toml("[fec]\nfeed_batch = 2\n");
   std::vector<std::string> defaulted;
   Config cfg = load_config(path.string(), &defaulted);
-  CHECK(cfg.fec.blocks_per_packet == 2);
+  CHECK(cfg.fec.feed_batch == 2);
   // Present keys are not reported; absent known keys are, with their value.
   bool saw_blocks = false, saw_flush = false;
   for (const std::string& d : defaulted) {
-    if (d.rfind("fec.blocks_per_packet", 0) == 0) saw_blocks = true;
+    if (d.rfind("fec.feed_batch", 0) == 0) saw_blocks = true;
     if (d == "fec.flush_ms=25") saw_flush = true;
   }
   CHECK(!saw_blocks);
@@ -1225,9 +1200,9 @@ TEST(load_config_errors_carry_file_and_line) {
 }
 
 TEST(load_config_rejects_float_for_an_int_key) {
-  auto path = write_temp_toml("[fec]\nblocks_per_packet = 2.0\n");
+  auto path = write_temp_toml("[fec]\nfeed_batch = 2.0\n");
   const std::string msg = what_of([&] { load_config(path.string()); });
-  CHECK(msg.find("fec.blocks_per_packet") != std::string::npos);
+  CHECK(msg.find("fec.feed_batch") != std::string::npos);
   std::filesystem::remove(path);
 }
 
@@ -1730,7 +1705,7 @@ TEST(absent_section_reports_each_default_value) {
   auto has = [&](const std::string& d) {
     return std::find(defaulted.begin(), defaulted.end(), d) != defaulted.end();
   };
-  CHECK(has("fec.blocks_per_packet=1"));
+  CHECK(has("fec.flush_ms=25"));
   CHECK(has("air_clock.shed_ms=25"));
   CHECK(has("encoder.airtime_budget=0.650000"));
   CHECK(has("record.size=1920x1080"));

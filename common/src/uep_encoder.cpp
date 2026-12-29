@@ -1,6 +1,5 @@
 #include "mabur/uep_encoder.h"
 #include "mabur/sw_wire.h"
-#include "mabur/video_blocks.h"
 
 #include <algorithm>
 
@@ -20,18 +19,6 @@ std::array<uint32_t, 2> random_initial_seqs() {
   return seqs;
 }
 
-// The fragment size a frame may use: the place to step over a packet length
-// the radio does not deliver. No such length is known in the scanned range.
-// A short symbol is never as long as the symbol of another block count: a
-// receiver that follows the sender's block count reads the count off that
-// length.
-int air_len_usable(int usable, int max_usable) {
-  usable = std::min(usable, max_usable);
-  const int sym = usable + static_cast<int>(Fragmenter::kHdrLen) + 2;
-  for (int blocks : {2, 4})
-    if (sym == video_symbol_size(blocks) && usable < max_usable) return usable + 1;
-  return usable;
-}
 }  // namespace
 
 UepEncoder::UepEncoder(const std::array<UepLayerCfg, 2>& layers, int flush_ms)
@@ -47,8 +34,7 @@ SwEnvSink UepEncoder::env_sink(Layer& layer, const UepBodySink& sink) {
       sw::SwHeader h;
       if (sw::parse_header(env, n, &h) && !h.repair) (*layer.tap)(layer.sid, h.seq, env, n);
     }
-    auto b = layer.packer.add_one(env, n);
-    if (!b.empty()) sink(UepBody{layer.sid, std::move(b)});
+    sink(UepBody{layer.sid, std::vector<uint8_t>(env, env + n)});
   };
 }
 
@@ -57,16 +43,10 @@ void UepEncoder::set_source_tap(UepSourceTap tap) {
   for (auto& l : layers_) l.tap = tap_ ? &tap_ : nullptr;
 }
 
-void UepEncoder::emit_flush(Layer& layer, const UepBodySink& sink) {
-  auto b = layer.packer.flush_one();
-  if (!b.empty()) sink(UepBody{layer.sid, std::move(b)});
-}
-
 void UepEncoder::drain_layer(Layer& layer, std::vector<UepBody>& out) {
   const UepBodySink sink = [&](UepBody&& b) { out.push_back(std::move(b)); };
   const SwEnvSink es = env_sink(layer, sink);
   layer.sw.flush(es);
-  emit_flush(layer, sink);
 }
 
 void UepEncoder::add_frame(int stream_id, const uint8_t* data, size_t len,
@@ -88,7 +68,7 @@ void UepEncoder::add_frame(int stream_id, const uint8_t* data, size_t len,
   // of them carries padding beyond n - 1 bytes.
   int usable = layer.usable;
   size_t sym = 0;
-  if (layer.bpb == 1 && len > 0) {
+  if (len > 0) {
     usable = static_cast<int>((len + n - 1) / n);
     if (sweep_hi_ > sweep_lo_) {
       // SPIKE length scan: frame k is sent at a packet size set by its number.
@@ -96,7 +76,6 @@ void UepEncoder::add_frame(int stream_id, const uint8_t* data, size_t len,
                     static_cast<int>(Fragmenter::kHdrLen) - 2;
       if (u >= 1 && u <= layer.usable && Fragmenter::chunk_count(len, u) <= win) usable = u;
     }
-    usable = air_len_usable(usable, layer.usable);
     n = Fragmenter::chunk_count(len, usable);
     sym = static_cast<size_t>(usable) + Fragmenter::kHdrLen + 2;
   }
@@ -105,25 +84,19 @@ void UepEncoder::add_frame(int stream_id, const uint8_t* data, size_t len,
   const SwEnvSink es = env_sink(layer, sink);
   const auto begin_part = [&](size_t first) {
     const size_t k = std::min(per, n - first);
-    layer.sw.begin_frame(k, frame_hold_syms(k, layer.sw.window(), layer.sw.overhead(), layer.bpb),
+    layer.sw.begin_frame(k, frame_hold_syms(k, layer.sw.window(), layer.sw.overhead(), 1),
                          frame_no_++, sym);
   };
-  // A part's sources close their body first; its repairs go in the next
-  // one, so a lost body takes either the sources or their repairs, never
-  // both. seal() closes the partial tail symbol; flush() then builds the
-  // part's repairs. The SBI packer's pending group is flushed after each
-  // step as a short body, or envelopes just sealed would sit buffered until
-  // a later frame fills the group.
+  // seal() closes the partial tail symbol; flush() then builds the part's
+  // repairs.
   const auto end_part = [&] {
     layer.sw.seal(es);
-    emit_flush(layer, sink);
     layer.sw.flush(es);
-    emit_flush(layer, sink);
   };
   size_t fed = 0;
   begin_part(0);
   // Fragment header + frame bytes go straight into the envelope buffer as
-  // two spans: no fragment vector, no envelope vector, no packer copies.
+  // two spans: no fragment vector, no envelope vector.
   layer.frag.fragment(data, len, usable,
                       [&](const uint8_t* hdr, const uint8_t* chunk, size_t n2) {
                         if (fed && fed % per == 0) {
