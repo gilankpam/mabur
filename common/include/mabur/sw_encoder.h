@@ -163,12 +163,12 @@ class SwEncoder {
 
   SwConfig cfg_;
   size_t stride_ = 0, cap_ = 0, count_ = 0, next_slot_ = 0;
+  size_t slots_ = 0, rstride_ = 0;  // ring slots (window + 1) and bytes per slot (header room + stride_)
+  uint8_t* sym_at(size_t slot) const { return ring_ + slot * rstride_ + 32; }
   std::vector<uint8_t> ring_raw_;
   uint8_t* ring_ = nullptr;  // 16B-aligned base inside ring_raw_
-  // The source envelope under construction: [0, kSwHeaderLen) is the
-  // header slot (written at seal), the symbol accumulates after it;
-  // cur_len_ = payload bytes so far. Sized kSwHeaderLen + stride_ once.
-  std::vector<uint8_t> env_buf_;
+  // The symbol being filled sits in ring slot next_slot_; cur_len_ = payload
+  // bytes so far. Its header is written in front of it at seal.
   size_t cur_len_ = 0;
   uint32_t next_seq_ = 0;   // seq the next sealed symbol gets
   uint32_t repair_key_ = 0;

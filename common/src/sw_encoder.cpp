@@ -37,14 +37,19 @@ SwEncoder::SwEncoder(const SwConfig& cfg, uint32_t initial_seq)
   stride_ = (static_cast<size_t>(cfg_.symbol_size) + 15) & ~static_cast<size_t>(15);
   fs_ = static_cast<size_t>(cfg_.symbol_size);
   cap_ = static_cast<size_t>(cfg_.window);
-  ring_raw_.resize(stride_ * cap_ + 15);
+  // One slot more than the window: the symbol being filled is built in the
+  // ring, in the slot after the newest sealed one, with room for its header
+  // in front, so a packet is sent from where it is built and never copied
+  // into the ring.
+  slots_ = cap_ + 1;
+  rstride_ = stride_ + 32;
+  ring_raw_.assign(rstride_ * slots_ + 15, 0);
   ring_ = ring_raw_.data();
   ring_ += (16 - (reinterpret_cast<uintptr_t>(ring_) & 15)) & 15;
-  env_buf_.assign(sw::kSwHeaderLen + stride_, 0);
 }
 
 void SwEncoder::append_to_current(const uint8_t* a, size_t alen, const uint8_t* b, size_t blen) {
-  uint8_t* p = env_buf_.data() + sw::kSwHeaderLen + cur_len_;
+  uint8_t* p = sym_at(next_slot_) + cur_len_;
   const uint16_t ln = static_cast<uint16_t>(alen + blen);
   p[0] = static_cast<uint8_t>(ln & 0xFF);
   p[1] = static_cast<uint8_t>((ln >> 8) & 0xFF);
@@ -99,7 +104,8 @@ void SwEncoder::begin_frame(size_t n_syms, size_t hold_syms, int frame_no, size_
 void SwEncoder::seal_current(const SwEnvSink& sink) {
   if (cur_len_ == 0) return;
   const size_t ss = static_cast<size_t>(cfg_.symbol_size);
-  uint8_t* sym = env_buf_.data() + sw::kSwHeaderLen;
+  uint8_t* sym = sym_at(next_slot_);
+  uint8_t* env = sym - sw::kSwHeaderLen;
   if (cur_len_ < ss) std::memset(sym + cur_len_, 0, ss - cur_len_);
 
   sw::SwHeader h;
@@ -112,12 +118,11 @@ void SwEncoder::seal_current(const SwEnvSink& sink) {
     h.window_len = frame_n_;
     h.repair_key = sw::frame_key(frame_no_, static_cast<uint8_t>(frame_seals_), frame_r_);
   }
-  sw::pack_header(env_buf_.data(), h);
-  sw::seal(env_buf_.data(), sw::kSwHeaderLen + fs_);
-  sink(env_buf_.data(), sw::kSwHeaderLen + fs_);
+  sw::pack_header(env, h);
+  sw::seal(env, sw::kSwHeaderLen + fs_);
+  sink(env, sw::kSwHeaderLen + fs_);
 
-  std::memcpy(ring_ + next_slot_ * stride_, sym, ss);
-  next_slot_ = (next_slot_ + 1) % cap_;
+  next_slot_ = (next_slot_ + 1) % slots_;
   if (count_ < static_cast<size_t>(cfg_.window)) ++count_;
   cur_len_ = 0;
   ++next_seq_;
@@ -170,7 +175,7 @@ std::vector<uint8_t> SwEncoder::build_repair(uint32_t repair_key,
   const uint8_t* rows[sw::kMaxWindow];
   sw::repair_coeffs(repair_key, window_len, coeffs);
   for (int i = 0; i < window_len; ++i)
-    rows[i] = ring_ + ((start_slot + static_cast<size_t>(i)) % cap_) * stride_;
+    rows[i] = sym_at((start_slot + static_cast<size_t>(i)) % slots_);
   gf::lincomb_rows(env.data() + off, rows, coeffs, window_len, span);
   env.resize(off + ss);
   sw::seal(env.data(), env.size());
@@ -185,7 +190,7 @@ void SwEncoder::emit_repair(const SwEnvSink& sink) {
   ++repairs_out_;
   tail_repair_pending_ = false;
   const auto env = build_repair(key, next_seq_ - static_cast<uint32_t>(wl), wl,
-                                (next_slot_ + cap_ - static_cast<size_t>(wl)) % cap_, frame_info_,
+                                (next_slot_ + slots_ - static_cast<size_t>(wl)) % slots_, frame_info_,
                                 fs_);
   sink(env.data(), env.size());
 }
@@ -193,10 +198,10 @@ void SwEncoder::emit_repair(const SwEnvSink& sink) {
 void SwEncoder::emit_frame_repairs(size_t k, const SwEnvSink& sink) {
   const size_t wl = std::min(count_, frame_seals_);
   if (wl == 0 || k == 0) return;
-  const size_t start = (next_slot_ + cap_ - wl) % cap_;
+  const size_t start = (next_slot_ + slots_ - wl) % slots_;
   const size_t span = (fs_ + 15) & ~static_cast<size_t>(15);
   const uint8_t* rows[sw::kMaxWindow];
-  for (size_t i = 0; i < wl; ++i) rows[i] = ring_ + ((start + i) % cap_) * stride_;
+  for (size_t i = 0; i < wl; ++i) rows[i] = sym_at((start + i) % slots_);
 
   sw::SwHeader h;
   h.sid = cfg_.sid;
