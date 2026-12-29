@@ -433,6 +433,8 @@ the cost is zero.
   points of the 4-block figure. These are computed from the encoder
   (overheads 0.5 / 0.25, base 60 % of the bytes, frame sizes ±10 %), not
   measured on air, and move several points with the frame sizes.
+  On air a full 20 MHz MCS 0 link keeps up at 60 and 90 fps and backs up by
+  ~0.6 s at 120 ([bench](findings/2026-12-29-per-frame-fec.md)).
 - **The tables are measured per unit.** `maburcal`'s capacity sweep
   (`docs/calibration.md`) saturates the air at each (MCS, width) for 2 s
   with production-sized frames, the production power and the production
