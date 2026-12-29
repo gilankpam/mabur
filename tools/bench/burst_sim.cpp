@@ -176,24 +176,14 @@ SimOut run(const std::array<UepLayerCfg, 2>& layers, Loss loss,
   uint32_t seq[2] = {0, 0};
   // Traffic shape: whole frames, one per kFrameMs, which is what the frame-shm
   // ingest path actually sends. 18200 B every 16 ms = 9.1 Mbps at 62.5 fps.
-  // Frame SIZE matters to this sim beyond bitrate: add_frame seals the window
-  // at every frame end (one tail repair per frame), so modelling video as many
-  // small units would inflate redundancy far past what the layer's overhead
-  // setting buys — 1200 B units made the bulk stream lossless out to B=80.
+  // Frame SIZE matters to this sim beyond bitrate: a frame is solved from its
+  // own repairs alone, so its size sets the burst it survives.
   const uint64_t kFrameMs = 16;
   const size_t kFrameBytes = 18200;
-  // Frames keep flowing for kCooldownMs past dur_ms but are NOT counted: the
-  // last counted frame needs following traffic for its sliding window to
-  // complete, else it shows as a permanent loss that is an artifact of the sim
-  // ending rather than of the channel (before this, every B >= 5 lost exactly
-  // frame N-1 and nothing else).
-  const uint64_t kCooldownMs = 500;
   // Runs a batch of encoder-produced bodies through the loss channel and the
   // decoder, crediting delivery/latency per reassembled unit. Shared by the
   // live add_frame() path and the idle-timeout poll() path — both carry real
   // traffic subject to the same channel.
-  bool counting = true;
-  uint32_t counted_upto[2] = {0, 0};  // valid once counting == false
   auto sink = [&](std::vector<UepBody>& bodies, uint64_t now) {
     for (auto& b : bodies) {
       ++out.bodies;
@@ -203,7 +193,6 @@ SimOut run(const std::array<UepLayerCfg, 2>& layers, Loss loss,
         int ds;
         uint32_t dq;
         if (unit.empty() || !read_tag(unit, &ds, &dq)) continue;
-        if (!counting && dq >= counted_upto[(size_t)ds]) continue;  // cooldown
         ++out.layer[(size_t)ds].delivered;
         uint64_t lat = now - sent_at[{ds, dq}];
         if (lat > out.layer[(size_t)ds].max_latency_ms)
@@ -216,16 +205,12 @@ SimOut run(const std::array<UepLayerCfg, 2>& layers, Loss loss,
     uint32_t sq;
     read_tag(unit, &st, &sq);
     sent_at[{st, sq}] = now;
-    if (counting) ++out.layer[(size_t)st].sent;
+    ++out.layer[(size_t)st].sent;
     auto bodies = enc.add_frame(st, unit.data(), unit.size(), now);
     sink(bodies, now);
   };
   uint64_t frame_i = 0;
-  for (uint64_t now = 1; now <= dur_ms + kCooldownMs; ++now) {
-    if (counting && now > dur_ms) {
-      for (int s = 0; s < 2; ++s) counted_upto[(size_t)s] = seq[s];
-      counting = false;
-    }
+  for (uint64_t now = 1; now <= dur_ms; ++now) {
     if (now % kFrameMs == 0) {
       // Non-single-layer mode: every frame is bulk (stream 1) except one
       // IDR per second of video on the critical layer (stream 0), replacing
@@ -248,7 +233,7 @@ SimOut run(const std::array<UepLayerCfg, 2>& layers, Loss loss,
   // instrumentation: the tail body's drop coincided with the periodic
   // channel's next scheduled kill on every affected config). Deliver it
   // unconditionally, matching a real deployment where there is no "end".
-  uint64_t now = dur_ms + kCooldownMs;
+  uint64_t now = dur_ms;
   for (auto& b : enc.flush_all()) {
     ++out.bodies;
     for (auto& d : dec.add_body(b.body.data(), b.body.size(), now)) {
@@ -279,35 +264,20 @@ int self_check() {
     for (int s = 0; s < 2; ++s)
       expect(residual_pct(o.layer[(size_t)s]) == 0.0, "B=1 zero loss");
   }
-  // Gate 2: guarantee-region budget edge, single-layer stream 1 (the bulk
-  // layer — old sid 3 before the 2-stream renumbering, ov 0.50 since the
-  // UEP flatten, was 0.25), sym1312/bpb1/w64.
-  // L <= W*ov/(1+ov) = 64*0.50/1.50 = 21.33 lost SOURCES is a one-sided
-  // sufficiency bound, same as before. The body mix changed with ov: the
-  // emitted-body stream interleaves one repair per 1/ov sources, i.e. the
-  // source fraction of a burst is 1/(1+ov) — at ov=0.25 that was the 0.8
-  // ("SSSSR") this gate used to spell out; at ov=0.50 it is 1/1.5 = 0.667
-  // ("SSRSR"-ish), so a burst of B bodies now kills ~0.667B sources (and
-  // ~0.333B repairs). Converting sources back to bodies divides by that
-  // same fraction, so the (1+ov) terms cancel exactly and the guaranteed
-  // body budget is just W*ov = 64*0.50 = 32 — no longer a coincidence that
-  // the old 12.8/0.8 = 16 matched W*ov = 64*0.25 = 16 too. 32 bodies ≈ 31
-  // at that mix, minus 1 body alignment margin -> every B <= 30 must be
-  // lossless. Recovery beyond the bound (GE suffix-chaining) is allowed,
-  // so the first lossy B may land past it — assert it exists in [31, 51]
-  // (measured edge: B=48 under whole-frame traffic with the flattened
-  // ladder, lossless confirmed through B=47; was B=21 under the pre-flatten
-  // ov=0.25 ladder — see the UEP-flatten commit for that history;
-  // geometry unchanged by the sid 3->1 renumbering, sym1312/bpb1/w64
-  // is exactly the same layer as before).
-  int first_lossy = -1;
-  for (int B = 2; B <= 51; B += 1) {
-    auto o = run(layers_for(big), PeriodicBurst{B}, 60000, /*single_layer=*/1);
-    double r = residual_pct(o.layer[1]);
-    if (B <= 30) expect(r == 0.0, "B<=30 lossless");
-    if (r > 0.0) { first_lossy = B; break; }
-  }
-  expect(first_lossy >= 31 && first_lossy <= 51, "budget edge in [31,51]");
+  // Gate 2: the per-frame budget, single-layer stream 1, sym1312/bpb1. Each
+  // frame is 14 source bodies followed by its own 7 repairs, and every event
+  // starts at a frame's first body. A frame survives losing fewer sources
+  // than it has repairs (at exactly 7 the random combinations are now and
+  // then not independent), and a frame lost whole costs the next one
+  // nothing: that one still has its own full budget.
+  auto lost = [&](int B) {
+    const auto l = run(layers_for(big), PeriodicBurst{B}, 60000, /*single_layer=*/1).layer[1];
+    return l.sent - l.delivered;
+  };
+  for (int B = 2; B <= 6; ++B) expect(lost(B) == 0, "B<=6 lossless");
+  const uint64_t one_frame = lost(8);
+  expect(one_frame > 0, "B=8 is over the budget");
+  expect(lost(21 + 6) == one_frame, "a burst's next frame solves within its own budget");
   // Gate 3: monotonic-ish degradation for the current config, B in {2,8,16}.
   double prev = -1.0;
   for (int B : {2, 8, 16}) {

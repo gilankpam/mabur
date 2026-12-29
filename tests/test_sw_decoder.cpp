@@ -618,12 +618,12 @@ TEST(retx_cascade_solve_inherits_retx_class) {
 // One wide frame must not set the window GapTimeoutPolicy sees for the rest
 // of the session; the high-water mark, which the loss episodes use, keeps it.
 TEST(recent_repair_window_forgets_a_wide_frame) {
-  SwConfig cfg{64, 16, 0.5};
+  SwConfig cfg{64, 128, 0.5};
   SwEncoder e(cfg);
   SwDecoder d(cfg);
   int pkt = 0;
-  auto send = [&](int n, int window, uint64_t now) {
-    e.begin_frame(static_cast<size_t>(n), static_cast<size_t>(n), window);
+  auto send = [&](int n, uint64_t now) {
+    e.begin_frame(static_cast<size_t>(n), static_cast<size_t>(n));
     std::vector<std::vector<uint8_t>> envs;
     for (int i = 0; i < n; ++i) {
       auto p = pat(62, pkt++);
@@ -633,19 +633,19 @@ TEST(recent_repair_window_forgets_a_wide_frame) {
     for (auto& env : envs) d.add_symbol(env.data(), env.size(), now);
   };
   CHECK(d.repair_window_recent() == 0);
-  send(100, 128, 1000);
+  send(100, 1000);
   CHECK(d.repair_window_recent() == 100);
-  send(10, 16, 999);                       // a stamp from behind wipes nothing
+  send(10, 999);                           // a stamp from behind wipes nothing
   CHECK(d.repair_window_recent() == 100);
-  send(10, 16, 1500);
+  send(10, 1500);
   CHECK(d.repair_window_recent() == 100);  // same epoch
-  send(10, 16, 2100);
+  send(10, 2100);
   CHECK(d.repair_window_recent() == 100);  // the last epoch still counts
-  send(10, 16, 3200);
-  CHECK(d.repair_window_recent() == 16);
+  send(10, 3200);
+  CHECK(d.repair_window_recent() == 10);
   CHECK(d.repair_window() == 100);
-  send(10, 16, 20000);
-  CHECK(d.repair_window_recent() == 16);   // long silence: stale epoch dropped
+  send(10, 20000);
+  CHECK(d.repair_window_recent() == 10);   // long silence: stale epoch dropped
 }
 
 MTEST_MAIN

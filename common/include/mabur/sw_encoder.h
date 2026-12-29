@@ -22,17 +22,10 @@ struct FecRepairJob;
 // front as usual and only holds its tail.
 size_t frame_hold_syms(size_t n_syms, int window, double overhead, int blocks_per_body);
 
-// The repair window of one declared frame. A frame's repairs should reach
-// its whole body plus a margin of the symbols before it, so the frame-end
-// batch can repair any loss in the frame and a loss at the previous frame's
-// tail still has one more chance. window (fec.window) is the floor: it is
-// the absolute burst budget, which a small frame needs as much as a big one.
-// kFrameWindowCap bounds the build cost, repairs x window grows with the
-// square of the frame size; a frame past the cap gets the cap and falls
-// under frame_hold_syms's tail rule. A window configured above the cap wins.
-constexpr int kFrameWindowMargin = 32;
+// The video layers' window: the most symbols of its own frame one repair
+// covers. It bounds the build cost, repairs x window grows with the square of
+// the frame size; a bigger frame falls under frame_hold_syms's tail rule.
 constexpr int kFrameWindowCap = 128;
-int frame_window(size_t n_syms, int window);
 
 // Receives one complete envelope (header + symbol) the moment it is
 // sealed or drained. The pointer is valid only for the call: sources
@@ -42,8 +35,8 @@ using SwEnvSink = std::function<void(const uint8_t* env, size_t len)>;
 
 // Config for the systematic sliding-window RLC FEC scheme (the sole FEC
 // scheme; block RS is retired).
-// window is the encoder ring / repair span in symbols, [2, 255] (wire u8);
-// a declared frame may widen its own span (frame_window).
+// window is the most symbols one repair covers, [2, 255] (wire u8); a
+// declared frame's repairs also stop at its first symbol (begin_frame).
 struct SwConfig {
   int symbol_size = 64;
   int window = 128;
@@ -59,6 +52,9 @@ struct SwConfig {
 // emitted by a credit system: credit += overhead per seal, one repair per
 // whole credit. Overlapping repair windows spread protection across
 // subsequent air frames, buying time diversity without delaying sources.
+// Between begin_frame and flush() a repair covers only that frame's symbols:
+// one that also covered a lost earlier frame could not be solved, so one
+// dropout would cost the frames after it too.
 //
 // A caller that declares its frame boundaries with begin_frame holds the
 // tail of each frame's repair credit to that frame's flush() instead of
@@ -104,16 +100,15 @@ class SwEncoder {
   // symbols it will seal (the actual count sent before the next flush() may
   // differ — the hold is sized on the guess, nothing more), and hold_syms
   // (frame_hold_syms's return) is how many of its trailing seals hold their
-  // credit until that flush() closes the frame. window (frame_window's
-  // return, 0 = the configured one) is the repair span for this frame only;
-  // flush() puts the configured span back. Repairs credited before the
-  // held tail still spend as usual, so a frame bigger than the window is
-  // protected throughout, not just at its end. The caller is expected to
-  // follow with exactly that frame's add_packet calls and one flush(), but a
-  // declared count the actual seals over- or undershoot is tolerated: the
-  // hold boundary just lands wherever frame_seals_ crosses frame_front_,
+  // credit until that flush() closes the frame. Until then repairs cover only
+  // symbols sealed since this call. Repairs credited before the held tail
+  // still spend as usual, so a frame bigger than the window is protected
+  // throughout, not just at its end. The caller is expected to follow with
+  // exactly that frame's add_packet calls and one flush(), but a declared
+  // count the actual seals over- or undershoot is tolerated: the hold
+  // boundary just lands wherever frame_seals_ crosses frame_front_,
   // right-sized guess or not.
-  void begin_frame(size_t n_syms, size_t hold_syms, int window = 0);
+  void begin_frame(size_t n_syms, size_t hold_syms);
 
   // The configured repair-symbols-per-source-symbol ratio (SwConfig::overhead),
   // for a caller sizing frame_hold_syms's hold from this encoder's own config.
@@ -191,11 +186,12 @@ class SwEncoder {
   // How many seals after the oldest unfinished queued job's first row the
   // producer goes on without waiting for the worker (the ring-row backstop
   // trips at the seal that reaches this age, never before). A job queued
-  // later may read up to max_window_ - 1 rows before that row (windows
-  // differ in length), so the reach stops that far short of the ring.
+  // later may read up to window - 1 rows before that row (a declared
+  // frame's repairs are shorter than the undeclared ones after it), so the
+  // reach stops that far short of the ring.
   // Test surface.
   size_t job_row_reach() const {
-    return cap_ - static_cast<size_t>(max_window_) + 1 - kRowMargin;
+    return cap_ - static_cast<size_t>(cfg_.window) + 1 - kRowMargin;
   }
 
   // Takes effect immediately (no block boundary to wait for).
@@ -235,7 +231,7 @@ class SwEncoder {
 
  private:
   // Sealed symbols live in one contiguous 16 B-aligned fixed-stride ring of
-  // max_window_ rows, plus kSlackRows when async (not a deque of vectors).
+  // cfg_.window rows, plus kSlackRows when async (not a deque of vectors).
   // The slack keeps a row readable for kSlackRows further seals after it
   // leaves the window — the async repair path queues jobs that reference
   // ring rows by slot instead of copying the window. With no frame-end join the
@@ -313,13 +309,11 @@ class SwEncoder {
   bool tail_repair_pending_ = false;
   // begin_frame state: while frame_active_, seal_current holds a seal's
   // credit (instead of spending it) once frame_seals_ exceeds frame_front_
-  // (n_syms minus the hold); flush() closes the frame and spends what's
-  // held.
+  // (n_syms minus the hold), and no repair covers more than the last
+  // frame_seals_ symbols; flush() closes the frame and spends what's held.
   bool frame_active_ = false;
   size_t frame_front_ = 0;
   size_t frame_seals_ = 0;
-  int max_window_ = 0;     // widest span any frame can ask for: sizes the ring
-  int frame_window_ = 0;   // the span repairs use right now
   uint64_t sources_out_ = 0, repairs_out_ = 0;
   size_t oversize_drops_ = 0;
 

@@ -57,9 +57,8 @@ using UepSourceTap = std::function<void(uint8_t sid, uint32_t seq, const uint8_t
 // fragmentation sequence, sliding-window FEC redundancy, and SBI sub-block
 // framing.
 //
-// No reorder-buffer stage: SwEncoder's overlapping repair windows carry the
-// time diversity that a block-FEC time-diversity buffer used to buy, so
-// sources ship in the body they were sealed in instead of waiting.
+// No reorder-buffer stage: sources ship in the body they were sealed in, and
+// each frame's repairs follow it and cover only that frame.
 //
 // Each layer's SwEncoder starts at a random seq (std::random_device seeding
 // one std::mt19937, one draw per layer) rather than 0: a restarted maburd

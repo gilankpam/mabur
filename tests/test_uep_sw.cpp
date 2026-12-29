@@ -1,8 +1,8 @@
 // Loss-injection matrix for the sliding-window FEC through the full UEP
 // pipeline (UepEncoder -> lossy channel -> UepDecoder). Replaces the retired
-// block-FEC time-diversity buffer matrix: time diversity now comes from
-// overlapping repair windows, so sources never wait — the checks here pin
-// delivery under the same random/burst loss the old scheme was built for.
+// block-FEC time-diversity buffer matrix: each frame carries the repairs that
+// solve it, so sources never wait — the checks here pin delivery under the
+// same random/burst loss the old scheme was built for.
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -18,6 +18,7 @@
 #include "mabur/frame_wire.h"
 #include "mabur/uep_decoder.h"
 #include "mabur/uep_encoder.h"
+#include "mabur/video_blocks.h"
 #include "mtest.h"
 
 using namespace mabur;
@@ -68,9 +69,8 @@ std::array<UepLayerCfg, 2> layers_for(int symbol_size, int bpb_base, int window)
   return layers;
 }
 
-SimResult run_sim(int symbol_size, int bpb_base, int window, int n_pkts,
+SimResult run_sim(const std::array<UepLayerCfg, 2>& layers, int n_frames,
                   double drop_pct, int burst_len, FecWorker* worker = nullptr) {
-  auto layers = layers_for(symbol_size, bpb_base, window);
   UepEncoder enc(layers, /*flush_ms=*/15, worker);
   UepDecoder dec(layers);
 
@@ -97,8 +97,8 @@ SimResult run_sim(int symbol_size, int bpb_base, int window, int n_pkts,
       if (keep())
         for (auto& d : dec.add_body(b.body.data(), b.body.size(), now)) got.add(d);
   };
-  for (int i = 0; i < n_pkts; ++i) {
-    const size_t paylen = (i % 7 == 6) ? 300 : 1388;
+  for (int i = 0; i < n_frames; ++i) {
+    const size_t paylen = (i % 7 == 6) ? 300 : 40000;
     auto unit = make_unit(/*stream=*/1, static_cast<uint32_t>(i), paylen, rng);
     ++r.sent;
     auto bodies = enc.add_frame(1, unit.data(), unit.size(), now);
@@ -178,7 +178,7 @@ MixedResult run_mixed_sim(int n_pkts, uint64_t drop_start, uint64_t drop_count) 
   uint64_t now = 1000;
   for (int i = 0; i < n_pkts; ++i) {
     int stream = i % 2;
-    auto unit = make_unit(stream, static_cast<uint32_t>(i), 1388, rng);
+    auto unit = make_unit(stream, static_cast<uint32_t>(i), 9000, rng);
     ++r.sent[stream];
     auto bodies = enc.add_frame(stream, unit.data(), unit.size(), now);
     consume(bodies, now);
@@ -208,7 +208,7 @@ std::vector<sw::SwHeader> headers_of(const UepBody& b, int block_payload) {
 }
 
 // Shared shape check for a 150-source-symbol enh frame (layers_for(164, 4,
-// 64), past frame_window's cap): the frame-end batch is one body of 8
+// 128), past its 128-symbol window): the frame-end batch is one body of 8
 // repairs, each spanning the capped window and ending at the frame's last
 // source, with exactly 16 sources (the held tail) between the last mid-frame
 // repair and that body.
@@ -241,46 +241,31 @@ void expect_capped_frame_tail(const std::vector<UepBody>& bodies, int block_payl
 }  // namespace
 
 TEST(lossless_delivers_everything) {
-  auto r = run_sim(164, 8, 128, 5000, 0.0, 1);
+  auto r = run_sim(video_layers(1, 0.5), 1000, 0.0, 1);
   CHECK(r.delivered == r.sent);
 }
 
 TEST(survives_random_frame_loss) {
-  // The bench geometry (symbol 164 / bpb 8) at 5% random body loss — the
-  // scenario that killed the old block-FEC scheme at ~91%.
-  auto r = run_sim(164, 8, 128, 20000, 5.0, 1);
-  CHECK(pct(r) >= 99.5);
+  for (int blocks : {1, 2, 4}) {
+    auto r = run_sim(video_layers(blocks, 0.5), 1000, 5.0, 1);
+    CHECK(pct(r) >= 99.5);
+  }
 }
 
 TEST(survives_heavier_random_loss) {
-  auto r = run_sim(164, 8, 128, 20000, 10.0, 1);
+  auto r = run_sim(video_layers(1, 0.5), 1000, 10.0, 1);
   CHECK(pct(r) >= 99.0);
 }
 
 TEST(survives_burst_loss) {
-  // 1% loss events x 4-body bursts (T0: 32 consecutive symbols lost;
-  // window 128 at overhead 0.50 tolerates bursts up to ~42).
-  auto r = run_sim(164, 8, 128, 20000, 1.0, 4);
-  CHECK(pct(r) >= 99.0);
-}
-
-TEST(wider_window_survives_longer_bursts) {
-  // 6-body bursts = 48 consecutive T0 symbols: window 32 cannot span the
-  // hole (budget ~10), window 128 can (~42) -- re-derived for overhead 0.50
-  // (was ~13 / ~54 at the pre-flatten overhead 0.75).
-  auto w32 = run_sim(164, 8, 32, 20000, 1.0, 6);
-  auto w128 = run_sim(164, 8, 128, 20000, 1.0, 6);
-  CHECK(pct(w128) >= 99.0);
-  CHECK(pct(w128) > pct(w32));
-}
-
-TEST(alternate_geometry) {
-  auto r = run_sim(340, 4, 128, 20000, 5.0, 1);
+  // 1% loss events x 4-body bursts. A 30-packet frame has 15 repairs; only
+  // the one-packet frames, gone whole in one burst, are beyond their own.
+  auto r = run_sim(video_layers(1, 0.5), 1000, 1.0, 4);
   CHECK(pct(r) >= 99.0);
 }
 
 TEST(mixed_symbol_sizes_lossfree_delivery) {
-  // ~2000 packets round-robined across both layers of the mixed geometry
+  // 2000 frames round-robined across both layers of the mixed geometry
   // (sym 164/1312, bpb 4/1, window 64), zero loss -> every layer must
   // deliver exactly what it sent.
   auto r = run_mixed_sim(2000, /*drop_start=*/0, /*drop_count=*/0);
@@ -288,18 +273,11 @@ TEST(mixed_symbol_sizes_lossfree_delivery) {
 }
 
 TEST(mixed_symbol_sizes_burst_within_budget) {
-  // Same traffic; drop 8 consecutive bodies once, mid-run. bpb 1 on layer 1
-  // means those bodies interleave source/repair envelopes for whichever
-  // layer they land on, so 8 consecutive bodies costs a given layer well
-  // under its worst-case symbol loss. Layer 1 (sym 1312/bpb1/window 64,
-  // overhead 0.50 since the UEP flatten, was 0.25) has the
-  // tightest guarantee band: burst_sim.cpp's self-check gate proves this
-  // exact geometry lossless up to B<=30 (was B<=14 pre-flatten)
-  // consecutive bodies on single-layer stream-1 traffic, so 8 is comfortably
-  // within budget for every layer here (layer 0's bpb 4 gives it an even
-  // wider margin per body). Deterministic, fixed start index (not seeded
-  // random).
-  auto r = run_mixed_sim(2000, /*drop_start=*/500, /*drop_count=*/8);
+  // Same traffic; drop 3 consecutive bodies once, mid-run. A frame survives
+  // losing fewer symbols than it has repairs: layer 1 (7 sources, 4 repairs,
+  // bpb 1) any 3 bodies, layer 0 (58 sources, 29 repairs, bpb 4) any 7.
+  // Deterministic, fixed start index (not seeded random).
+  auto r = run_mixed_sim(2000, /*drop_start=*/500, /*drop_count=*/3);
   for (int s = 0; s < 2; ++s) CHECK(r.delivered[s] == r.sent[s]);
 }
 
@@ -331,7 +309,7 @@ AcctResult run_stream1_acct(int n_pkts, uint64_t drop_start, uint64_t drop_count
 
   std::mt19937 rng(3);
   for (int i = 0; i < n_pkts; ++i) {
-    auto unit = make_unit(1, static_cast<uint32_t>(i), 1388, rng);  // all stream 1
+    auto unit = make_unit(1, static_cast<uint32_t>(i), 9000, rng);  // all stream 1
     ++r.sent;
     auto bodies = enc.add_frame(1, unit.data(), unit.size(), now);
     consume(bodies);
@@ -382,14 +360,14 @@ TEST(opening_loss_is_accounted) {
 // shifts because repairs pack into different bodies, hence the tolerance).
 TEST(uep_async_no_loss_delivers_everything) {
   FecWorker worker;
-  SimResult r = run_sim(164, 8, 64, 3000, 0.0, 1, &worker);
+  SimResult r = run_sim(layers_for(332, 2, 64), 1000, 0.0, 1, &worker);
   CHECK(r.delivered == r.sent);
 }
 
 TEST(uep_async_recovers_under_loss_like_sync) {
-  SimResult sync_r = run_sim(164, 8, 64, 4000, 5.0, 3);
+  SimResult sync_r = run_sim(layers_for(332, 2, 64), 1000, 5.0, 3);
   FecWorker worker;
-  SimResult async_r = run_sim(164, 8, 64, 4000, 5.0, 3, &worker);
+  SimResult async_r = run_sim(layers_for(332, 2, 64), 1000, 5.0, 3, &worker);
   CHECK(async_r.backlog_drops == 0);
   CHECK(pct(async_r) >= pct(sync_r) - 1.0);
 }
@@ -398,12 +376,12 @@ TEST(uep_async_recovers_under_loss_like_sync) {
 // the worker, so add_frame ships sources (plus whatever repairs are already
 // built) and collect() harvests the rest once the worker finishes — as
 // bodies of the right stream, with the packer's partial group flushed so
-// nothing lingers until the next frame. 150 source symbols (> the 128 cap of
-// frame_window) so the frame's front still spends credit through the worker
+// nothing lingers until the next frame. 150 source symbols (> the 128-symbol
+// window) so the frame's front still spends credit through the worker
 // as usual — frame_hold_syms only holds its last 16 syms, built inline at
 // flush() — leaving something for collect() to harvest.
 TEST(uep_collect_harvests_repairs_the_frame_left_behind) {
-  auto layers = layers_for(164, 4, 64);
+  auto layers = layers_for(164, 4, 128);
   FecWorker worker;
   worker.set_held(true);
   UepEncoder enc(layers, 15, &worker);
@@ -486,7 +464,7 @@ TEST(small_frame_end_repairs_cover_the_whole_frame_in_their_own_body) {
 }
 
 TEST(big_frame_tail_has_one_body_of_repairs_behind_it) {
-  auto layers = layers_for(164, 4, 64);
+  auto layers = layers_for(164, 4, 128);
   UepEncoder enc(layers, 15);
   std::mt19937 rng(42);
   auto unit = make_unit(/*stream=*/1, 0, 150 * 156 - 8, rng);  // 150 symbols exactly
@@ -495,12 +473,11 @@ TEST(big_frame_tail_has_one_body_of_repairs_behind_it) {
   expect_capped_frame_tail(bodies, bp);
 }
 
-// A frame past the bundle window but inside frame_window's cap holds every
-// repair to its end, each repair reaches the whole frame, and the next
-// frame's reach the margin of the one before it. A loss at the frame's HEAD
+// A frame inside the window holds every repair to its end and each repair
+// covers exactly that frame, the next frame's too. A loss at the frame's HEAD
 // is what this buys: the tail rule's end batch would not reach it.
 TEST(frame_inside_the_cap_is_covered_whole_by_its_end_batch) {
-  auto layers = layers_for(164, 4, 64);
+  auto layers = layers_for(164, 4, 128);
   UepEncoder enc(layers, 15);
   UepDecoder dec(layers);
   std::mt19937 rng(42);
@@ -532,7 +509,7 @@ TEST(frame_inside_the_cap_is_covered_whole_by_its_end_batch) {
   auto bodies2 = enc.add_frame(1, unit2.data(), unit2.size(), 2000);
   auto last = headers_of(bodies2.back(), bp);
   REQUIRE(!last.empty());
-  for (auto& h : last) { CHECK(h.repair); CHECK(h.window_len == 90 + kFrameWindowMargin); }
+  for (auto& h : last) { CHECK(h.repair); CHECK(h.window_len == 90); }
 }
 
 // frame_hold_syms re-sizes the hold from the layer's CURRENT overhead each
@@ -576,7 +553,7 @@ TEST(overhead_change_moves_the_tail_start) {
 }
 
 TEST(shed_frame_leaves_no_frame_state) {
-  auto layers = layers_for(164, 4, 64);
+  auto layers = layers_for(164, 4, 128);
   UepEncoder enc(layers, 15);
   std::mt19937 rng(42);
   enc.set_shed(1, true);
@@ -631,7 +608,7 @@ TEST(late_loss_recovered_by_the_frame_end_batch) {
 // all-tail-sources body isolates the frame-end batch as the sole recovery
 // path.
 TEST(big_frame_late_loss_recovered_by_the_tail_batch) {
-  auto layers = layers_for(164, 4, 64);
+  auto layers = layers_for(164, 4, 128);
   UepEncoder enc(layers, 15);
   UepDecoder dec(layers);
   std::mt19937 rng(42);

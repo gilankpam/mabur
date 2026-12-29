@@ -436,13 +436,13 @@ TEST(backstop_waits_exactly_at_the_reach) {
   CHECK(ea == eb);
 }
 
-// Windows differ in length, so a job queued later can read rows from before
-// the oldest unfinished job's first row: here a 16-row job, then a 128-row
-// job whose window starts 111 rows earlier. The producer has to wait before
-// the longer job's first row is overwritten, which is 18 seals after the
-// reach measured from the older job and 109 before that job's own row.
+// A frame's repairs are shorter than the undeclared ones after it, so a job
+// queued later can read rows from before the oldest unfinished job's first
+// row: here a frame's 16-row job, then a 128-row job whose window starts 110
+// rows earlier. The producer has to wait before the longer job's first row is
+// overwritten, 19 seals after the reach measured from the older job.
 TEST(backstop_covers_a_later_job_with_a_longer_window) {
-  SwConfig cfg{164, 16, 1.0};
+  SwConfig cfg{164, 128, 1.0};
   SwEncoder sync_enc(cfg, 31);
   FecWorker worker(-1, 256);
   worker.set_held(true);
@@ -462,20 +462,26 @@ TEST(backstop_covers_a_later_job_with_a_longer_window) {
   overhead(0.0);
   for (int k = 0; k < 200; ++k) feed();
   REQUIRE(worker.depth() == 0);
+  sync_enc.begin_frame(16, 0);
+  enc.begin_frame(16, 0);
+  for (int k = 0; k < 15; ++k) feed();
   overhead(1.0);
-  feed();  // seals a row: one repair over the configured 16 rows
+  feed();  // seals the frame's 16th row: one repair over the frame's 16 rows
   REQUIRE(worker.depth() == 1);
-  sync_enc.begin_frame(size_t{1} << 30, 0, 128);
-  enc.begin_frame(size_t{1} << 30, 0, 128);
-  feed();  // seals the next row: one repair over 128 rows
+  overhead(0.0);
+  for (auto& e : sync_enc.flush()) ea.push_back(std::move(e));  // seals one row
+  for (auto& e : enc.flush()) eb.push_back(std::move(e));
+  overhead(1.0);
+  feed();
+  feed();  // seals the next row, outside the frame: one repair over 128 rows
   REQUIRE(worker.depth() == 2);
   overhead(0.0);
   const size_t reach = enc.job_row_reach();
   {
-    // The 16-row job's first row is 15 back from its seal and one more seal
-    // went in since: the feed that seals at age == reach is number reach - 16.
+    // The 16-row job's first row is 15 back from its seal and two more seals
+    // went in since: the feed that seals at age == reach is number reach - 17.
     ReleaseAfter guard(worker, 3000);
-    for (size_t k = 1; k < reach - 16; ++k) feed();
+    for (size_t k = 1; k < reach - 17; ++k) feed();
     CHECK(guard.disarm());
   }
   CHECK(enc.take_fec_gauge().join_waits == 0);

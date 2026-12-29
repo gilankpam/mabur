@@ -131,9 +131,9 @@ burst-tail backstop.
 
 Every video frame declares itself instead (`UepEncoder::add_frame` calls
 `SwEncoder::begin_frame` before fragmenting it, with
-`n = Fragmenter::chunk_count(len, usable)`). The frame first picks its own
-repair span, `window = frame_window(n, fec.window)`: `n + 32`, never below
-`fec.window` and never above 128 (a `fec.window` above 128 wins). `begin_frame`
+`n = Fragmenter::chunk_count(len, usable)`). From there to the frame's
+`flush()`, a repair covers only symbols sealed in that frame, at most
+`window` of them: 128 (`kFrameWindowCap`), or a smaller `fec.window`. `begin_frame`
 then holds the credit on that frame's trailing `frame_hold_syms(n, window,
 overhead, blocks_per_body)` seals to the frame's own `flush()` instead of
 spending it as it accrues. A frame that fits in one window (`n <= window`) holds
@@ -161,25 +161,29 @@ blocks; the clamp to `window` only binds when `overhead <
 blocks_per_body / window` — a repair rate thin enough that one body's
 credit takes longer than a whole window of seals to accrue.
 
-**Why the span follows the frame.** Up to `n = 128` every repair of the
-frame-end batch covers the whole frame, so any loss in it can use any repair,
-and from `n <= 96` the batch also reaches 32 symbols of the frame before it.
-`fec.window` stays the floor because the burst budget is absolute: a 30-symbol
-frame needs the reach as much as a 90-symbol one. The cap is there for the
-drone's CPU, repairs x span grows with the square of the frame size and the
-frame-end batch is built inline on the hot thread; a frame past 128 falls under
-the tail rule above with a span of 128.
+**Why the reach stops at the frame.** A repair that also covers an earlier
+frame carries that frame's losses as extra unknowns. After a dropout, every
+new repair would hold old losses, and the next frames could not be solved
+either: at a low rate a base frame is about 11 packets, so a reach of 128
+symbols spans many frames. Kept inside its frame, a repair is always
+usable for the frame it ships with. An earlier frame that is still incomplete
+is not FEC's job: a late base frame is recovered by the NACK
+(`docs/fec-nack.md`), a late enhance frame is skipped.
 
-`fec.window = 64` is the burst budget — how many trailing symbols a single
-repair, or a frame-end batch, can reach back across at the least — not a
-frame-end-specific knob, and there is no separate config key for the
-frame-end rule: it applies to every declared frame unconditionally. Undeclared
-streams repair over `fec.window`. The repair header carries `seq` and `window_len`
-unchanged, so the wire and the GS decoders need no changes for either
-placement. Because the span now varies per frame, the GS gap timeout sizes its
-wait from `SwDecoder::repair_window_recent` (the largest span of the last one
-to two seconds), not from the session's high-water mark, which one big frame
-would otherwise raise for good.
+A frame that fits in the window has every repair of its frame-end batch cover
+the whole frame, so any loss in it can use any repair. The cap of 128 is there
+for the drone's CPU: repairs x reach grows with the square of the frame size,
+and the frame-end batch is built inline on the hot thread. A frame past the
+window falls under the tail rule above, and its early repairs cover the symbols
+the frame has sent so far.
+
+The rule has no config key: it applies to every declared frame
+unconditionally. Undeclared streams repair over their configured window, across
+flushes. The repair header carries `seq` and `window_len`, so the decoder needs
+no knowledge of the rule. Because the reach varies per frame, the GS gap
+timeout sizes its wait from `SwDecoder::repair_window_recent` (the largest
+reach of the last one to two seconds), not from the session's high-water mark,
+which one big frame would otherwise raise for good.
 
 Measurements: `docs/findings/2026-11-08-frame-tail-repairs.md`.
 
