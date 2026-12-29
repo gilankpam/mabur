@@ -282,8 +282,9 @@ void encode(const uint8_t* const* src, int k, uint8_t* const* out, int r, size_t
   // each chunk goes back to the m coefficients of the polynomial through it,
   // the chunks' coefficients are XORed, and one forward transform at offset 0
   // gives the repairs. All of it runs on one strip of the symbols at a time,
-  // sized so the 2m work rows stay in the L1 cache.
-  const size_t W = std::min(std::max<size_t>(64, (16384 / static_cast<size_t>(m)) & ~size_t{15}), len);
+  // sized so the 2m work rows fill half the L1 cache and the strips of the
+  // sources and repairs fit beside them.
+  const size_t W = std::min(std::max<size_t>(128, (8192 / static_cast<size_t>(m)) & ~size_t{15}), len);
   static thread_local std::vector<uint8_t> scratch;
   scratch.resize((2 * static_cast<size_t>(m) + 2) * W);
   uint8_t* const work = scratch.data();

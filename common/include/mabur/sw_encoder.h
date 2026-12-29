@@ -187,6 +187,7 @@ class SwEncoder {
   bool frame_info_ = false;
   uint16_t frame_no_ = 0;
   uint8_t frame_n_ = 0, frame_r_ = 0, frame_ridx_ = 0;
+  std::vector<uint8_t> rep_buf_;  // a frame's repair packets while they are built
   size_t fs_ = 0;   // symbol bytes on the wire for the frame in progress
   uint64_t sources_out_ = 0, repairs_out_ = 0;
   size_t oversize_drops_ = 0;

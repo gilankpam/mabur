@@ -209,20 +209,24 @@ void SwEncoder::emit_frame_repairs(size_t k, const SwEnvSink& sink) {
   // The frame's Reed-Solomon code builds all its repairs together; a
   // receiver names one by the frame's source count and the key's count and
   // index. Rows past fs_ are zero, so the repairs are built that short.
-  std::vector<std::vector<uint8_t>> envs(k);
+  // The packets are built side by side in one kept buffer, each placed so
+  // its symbol starts on a 16-byte boundary.
+  const size_t slot = 32 + span;
+  if (rep_buf_.size() < k * slot + 15) rep_buf_.resize(k * slot + 15);
+  uint8_t* base = rep_buf_.data();
+  base += (16 - (reinterpret_cast<uintptr_t>(base) & 15)) & 15;
   uint8_t* outs[sw::kMaxWindow];
   for (size_t j = 0; j < k; ++j) {
+    uint8_t* env = base + j * slot + 32 - sw::kSwHeaderLen;
     h.repair_key = sw::frame_key(frame_no_, frame_ridx_++, static_cast<uint8_t>(k));
-    envs[j].reserve(sw::kSwHeaderLen + span);
-    sw::pack_header(envs[j], h);
-    envs[j].resize(sw::kSwHeaderLen + span);
-    outs[j] = envs[j].data() + sw::kSwHeaderLen;
+    sw::pack_header(env, h);
+    outs[j] = env + sw::kSwHeaderLen;
   }
   rs::encode(rows, static_cast<int>(wl), outs, static_cast<int>(k), span);
   for (size_t j = 0; j < k; ++j) {
-    envs[j].resize(sw::kSwHeaderLen + fs_);
-    sw::seal(envs[j].data(), envs[j].size());
-    sink(envs[j].data(), envs[j].size());
+    uint8_t* env = outs[j] - sw::kSwHeaderLen;
+    sw::seal(env, sw::kSwHeaderLen + fs_);
+    sink(env, sw::kSwHeaderLen + fs_);
   }
   repairs_out_ += k;
   tail_repair_pending_ = false;
