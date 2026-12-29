@@ -84,7 +84,7 @@ RealMode::RealMode(const Config& cfg, uint8_t start_ch, const std::string& cfg_p
       vtx_rec(cfg.record, rec_channel, cfg.venc.core.width, cfg.venc.core.height),
       agent(cfg, wire_sink_and_actuator(), &ov_override, start_ch),
       retx(mabur::RetxRing::slots_for(cfg.encoder.bitrate_max_kbps, cfg.nack.ring_ms,
-                                      cfg.fec.symbol_size[0]),
+                                      cfg.fec.symbol_size()),
            retx_env_len),
       applier(cfg_path, cfg, make_apply_hooks(), [](const std::string& line) {
         std::fprintf(stderr, "maburd config: %s\n", line.c_str());

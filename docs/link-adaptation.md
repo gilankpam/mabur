@@ -103,9 +103,9 @@ went on air.
 - **Rate.** That is 60 probes/s at 60 fps SVC-T, and the AU rate in
   general.
 - **Size.** Each probe body is exactly one video-body length:
-  `13 + bpb*(2 + kSwHeaderLen + symbol_size)`, which is 1405 B at the
-  shipped 332/bpb 4 geometry. It is derived from the same `FecCfg` as
-  video and never configured separately.
+  `13 + bpb*(2 + kSwHeaderLen + symbol_size)`, which is 1405 B at every
+  `fec.blocks_per_packet` (`bpb` here; 1 by default). It is derived from
+  the same `FecCfg` as video and never configured separately.
 - **Profile.** It flies at the profile of rung
   `current + link.probe.rung_offset` (default 1). That profile is commanded
   fresh in every RCF as `Rcf::probe_profile`. `0xFF` (`kNoProbeProfile`)

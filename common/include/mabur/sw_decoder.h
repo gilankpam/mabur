@@ -138,8 +138,7 @@ class SwDecoder {
   // first source anchors the seq space. Feeds GapTimeoutPolicy.
   uint64_t newest_seq() const { return have_seq_ ? newest_v_ : 0; }
   // Largest repair window_len observed — the TX sliding window as actually
-  // flown, self-calibrating (the GS config does not know the drone's
-  // fec.window). 0 until the first repair. Sizes the loss episodes.
+  // flown. 0 until the first repair. Sizes the loss episodes.
   int repair_window() const { return repair_window_hwm_; }
   // Largest repair window_len seen in the last one to two seconds. The span
   // changes per frame, so one big frame must not stretch GapTimeoutPolicy's

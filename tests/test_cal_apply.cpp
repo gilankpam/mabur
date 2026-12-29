@@ -23,7 +23,7 @@ power_mode = "none"      # a radio key an efficiency apply never touches
 wall_margin_db    = 1.0
 
 [fec]
-symbol_size = 332
+blocks_per_packet = 2
 
 [air_clock]
 shed_ms       = 25
@@ -55,7 +55,7 @@ const char* kSampleNoAirClock = R"(# a comment that must survive
 usb_vid    = 3034
 
 [fec]
-symbol_size = 332
+blocks_per_packet = 2
 )";
 
 CalWrite eff_write(uint8_t bw) {
@@ -127,7 +127,7 @@ TEST(apply_inserts_efficiency_with_no_air_clock_section) {
   CHECK(apply_calibration(path, eff_write(20), false, &err) == ApplyResult::Ok);
   const std::string out = slurp(path);
   CHECK(out.rfind("# a comment that must survive\n", 0) == 0);
-  CHECK(out.find("symbol_size = 332") != std::string::npos);
+  CHECK(out.find("blocks_per_packet = 2") != std::string::npos);
   const Config c = load_config(path);
   CHECK(c.air_clock.efficiency_20[0] == 0.9 && c.air_clock.efficiency_20[2] == 0.85);
 }

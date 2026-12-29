@@ -8,6 +8,7 @@ namespace mabur {
 // Video packets carry 1, 2 or 4 FEC blocks. Each block size keeps the radio
 // packet at 1405 bytes, so the count alone fixes the size, and the size a
 // packet's SBI header announces gives the count back.
+// blocks must be 1, 2 or 4: any other count is not checked here.
 constexpr int video_symbol_size(int blocks) {
   return blocks == 1 ? 1376 : blocks == 2 ? 680 : 332;
 }

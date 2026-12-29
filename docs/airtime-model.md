@@ -133,7 +133,7 @@ Every video frame declares itself instead (`UepEncoder::add_frame` calls
 `SwEncoder::begin_frame` before fragmenting it, with
 `n = Fragmenter::chunk_count(len, usable)`). From there to the frame's
 `flush()`, a repair covers only symbols sealed in that frame, at most
-`window` of them: 128 (`kFrameWindowCap`), or a smaller `fec.window`. `begin_frame`
+`window` of them: 128 (`kFrameWindowCap`). `begin_frame`
 then holds the credit on that frame's trailing `frame_hold_syms(n, window,
 overhead, blocks_per_body)` seals to the frame's own `flush()` instead of
 spending it as it accrues. A frame that fits in one window (`n <= window`) holds
@@ -165,9 +165,10 @@ credit takes longer than a whole window of seals to accrue.
 frame carries that frame's losses as extra unknowns. After a dropout, every
 new repair would hold old losses, and the next frames could not be solved
 either: at a low rate a base frame is about 11 packets, so a reach of 128
-symbols spans many frames. Kept inside its frame, a repair is always
-usable for the frame it ships with. An earlier frame that is still incomplete
-is not FEC's job: a late base frame is recovered by the NACK
+symbols spans many frames. Kept inside its frame, a repair has only that
+frame's losses to solve, so the frame completes as long as it lost no more
+symbols than it has repairs covering them. An earlier frame that is still
+incomplete is not FEC's job: a late base frame is recovered by the NACK
 (`docs/fec-nack.md`), a late enhance frame is skipped.
 
 A frame that fits in the window has every repair of its frame-end batch cover
@@ -377,8 +378,8 @@ their variance into jitter. Knobs, in order of proven usefulness:
 ## 6. Probe stream air share
 
 The always-on probe stream (`docs/link-adaptation.md` "Probe stream")
-adds one video-body-sized SBI body (1405 B at the default geometry,
-`13 + bpb·(16 + symbol_size)` with bpb 4, symbol 332) after **every**
+adds one video-body-sized SBI body (1405 B,
+`13 + bpb·(16 + symbol_size)` with bpb 1, symbol 1376) after **every**
 video AU that went on air, base or enh — 60 bodies/s at 60 fps — at the
 MCS of rung `current + link.probe.rung_offset`, capped at the top rung
 (`drone/src/probe_source.h`, `LadderController::probe_rung()`).

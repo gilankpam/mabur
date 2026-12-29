@@ -24,13 +24,11 @@ legacy_wall_rel   = 63
 wall_margin_db    = 1.0    # safety margin below the walls; raise it to lower TX power
 
 [fec]
-# Forward error correction. symbol_size must match the ground station.
-symbol_size     = 332
-window          = 64       # smallest repair window in symbols: larger survives longer loss bursts; each frame widens its own to frame + 32, up to 128, and holds its repairs to the frame end
-blocks_per_body = [4, 4]   # base layer, enhance layer
-base_overhead   = 0.5      # extra repair data on the base layer (0.5 = +50 %)
-feed_batch      = 1        # blocks handed to the radio together (1 = send each as soon as it is ready)
-flush_ms        = 25       # send out a partly filled block after this many ms without new video
+# Forward error correction.
+blocks_per_packet = 1     # FEC blocks in one radio packet: 1, 2 or 4. The ground station follows by itself
+base_overhead     = 0.5   # extra repair data on the base layer (0.5 = +50 %)
+feed_batch        = 1     # blocks handed to the radio together (1 = send each as soon as it is ready)
+flush_ms          = 25    # send out a partly filled block after this many ms without new video
 
 [encoder]
 bitrate_min_kbps   = 1000

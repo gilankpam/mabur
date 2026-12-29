@@ -10,6 +10,7 @@
 #include "mabur/link_key.h"
 #include "mabur/profile.h"
 #include "mabur/uep_encoder.h"
+#include "mabur/video_blocks.h"
 #include "venc_cfg.h"  // VencCfg, VENC_RING_NAME — plain C99, host-safe
 
 namespace mabur {
@@ -61,18 +62,10 @@ struct RadioCfg {
 };
 
 struct FecCfg {
-  // Per-layer symbol size (stream 0..1). JSON accepts a scalar (fans out)
-  // or a 2-array. Big symbols suit the bulk enhance layer (1): fewer
-  // symbols lost per body, window spans more airtime, cheaper GF per byte
-  // (burst_sim table). Layer 0 (critical NALs) stays small so VPS/SPS/PPS
-  // seal without padding/latency.
-  std::array<int, 2> symbol_size = {332, 332};
-  // Sliding-window burst budget: a layer at overhead ov survives a hole of
-  // up to L <= window*ov/(1+ov) consecutive lost symbols. 64 lets the
-  // ov-0.50 layer survive a run of L=64*0.50/1.50≈21 lost symbols, more
-  // than one bpb-4 body.
-  int window = 64;
-  std::array<int, 2> blocks_per_body = {4, 4};
+  // FEC blocks in one radio packet, both layers: 1, 2 or 4. The packet is
+  // 1405 bytes at each, so more blocks means smaller ones.
+  int blocks_per_packet = 1;
+  int symbol_size() const { return video_symbol_size(blocks_per_packet); }
   // Literal air overhead: the fraction of repair bytes over source bytes
   // actually put on air, not a scaled command value — no uep_layer_overhead
   // ladder translation. Default 0.5 matches the flattened reference ladder.

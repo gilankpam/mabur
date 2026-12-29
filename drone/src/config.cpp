@@ -9,8 +9,6 @@
 #include <stdexcept>
 
 #include "mabur/toml.h"
-#include "mabur/sbi.h"
-#include "mabur/sw_wire.h"
 #include "mabur/rc_proto.h"
 #include "mabur/ht40.h"
 #include "mabur/cal_park.h"
@@ -133,58 +131,15 @@ void parse_radio(const Value& j, RadioCfg& r) {
 }
 
 void parse_fec(const Value& j, FecCfg& f) {
-  check_known_keys(j, {"symbol_size", "window", "blocks_per_body", "base_overhead", "flush_ms", "feed_batch"}, "fec");
-  if (j.contains("symbol_size")) {
-    auto& s = j.at("symbol_size");
-    g_line = s.line();
-    if (s.is_array()) {
-      if (s.size() != 2) fail("fec.symbol_size", "array must have 2 ints");
-      try {
-        for (size_t i = 0; i < 2; ++i) f.symbol_size[i] = s.at(i).get<int>();
-      } catch (const toml::Error&) {
-        fail("fec.symbol_size", "wrong type");
-      }
-    } else {
-      int v = 0;
-      try { v = s.get<int>(); } catch (const toml::Error&) {
-        fail("fec.symbol_size", "wrong type");
-      }
-      f.symbol_size.fill(v);
-    }
-  } else {
-    note_default("fec", "symbol_size", to_text(f.symbol_size[0]));
-  }
-  assign_if_present(j, "window", f.window, "fec");
-  if (j.contains("blocks_per_body")) {
-    auto& arr = j.at("blocks_per_body");
-    g_line = arr.line();
-    if (!arr.is_array() || arr.size() != 2) fail("fec.blocks_per_body", "must be an array of 2 ints");
-    try {
-      for (size_t i = 0; i < 2; ++i) f.blocks_per_body[i] = arr.at(i).get<int>();
-    } catch (const toml::Error& e) {
-      fail("fec.blocks_per_body", "wrong type");
-    }
-  } else {
-    note_default("fec", "blocks_per_body", to_text(f.blocks_per_body[0]));
-  }
+  check_known_keys(j, {"blocks_per_packet", "base_overhead", "flush_ms", "feed_batch"}, "fec");
+  assign_if_present(j, "blocks_per_packet", f.blocks_per_packet, "fec");
+  if (f.blocks_per_packet != 1 && f.blocks_per_packet != 2 && f.blocks_per_packet != 4)
+    fail("fec.blocks_per_packet", "must be 1, 2 or 4");
   assign_if_present(j, "base_overhead", f.base_overhead, "fec");
   assign_if_present(j, "flush_ms", f.flush_ms, "fec");
   assign_if_present(j, "feed_batch", f.feed_batch, "fec");
   if (f.feed_batch < 0 || f.feed_batch > 8)
     fail("fec.feed_batch", "must be in [0,8] (0 = streaming push)");
-
-  for (int s : f.symbol_size)
-    if (s < 32 || s > 1500) fail("fec.symbol_size", "must be in [32,1500]");
-  if (f.window < 2 || f.window > 255) fail("fec.window", "must be in [2,255]");
-  for (int b : f.blocks_per_body)
-    if (b < 1 || b > 255) fail("fec.blocks_per_body", "must be in [1,255]");
-  for (size_t i = 0; i < 2; ++i) {
-    const int body = f.blocks_per_body[i] *
-                     (static_cast<int>(sw::kSwHeaderLen) + f.symbol_size[i]);
-    if (body > kMaxBodyBytes)
-      fail("fec", "layer body bytes exceed kMaxBodyBytes (" +
-                      std::to_string(kMaxBodyBytes) + ")");
-  }
   if (f.base_overhead < 0.1 || f.base_overhead > 2.0) fail("fec.base_overhead", "must be in [0.1,2.0]");
 }
 
@@ -635,14 +590,7 @@ void parse_air_clock(const Value& j, AirClockCfg& a) {
 }  // namespace
 
 std::array<UepLayerCfg, 2> Config::uep_layers() const {
-  std::array<UepLayerCfg, 2> layers;
-  for (int sid = 0; sid < 2; ++sid) {
-    layers[static_cast<size_t>(sid)].fec = SwConfig{
-        fec.symbol_size[static_cast<size_t>(sid)], fec.window, fec.base_overhead};
-    layers[static_cast<size_t>(sid)].blocks_per_body =
-        fec.blocks_per_body[static_cast<size_t>(sid)];
-  }
-  return layers;
+  return video_layers(fec.blocks_per_packet, fec.base_overhead);
 }
 
 Config load_config(const std::string& path, std::vector<std::string>* defaulted) {

@@ -239,8 +239,8 @@ class SwEncoder {
   // (kMaxBacklogJobs repairs), and the row backstop must stay a backstop:
   // a full backlog takes the worker up to ~160 ms of wall time on the
   // SSC338Q (a 128-row build is 0.35-0.9 ms and the worker shares its core),
-  // in which a layer of a 20 Mb/s stream seals ~600 symbols. 4096 rows is
-  // over a second of seals there. ~1.4 MB per layer at 332 B.
+  // in which a layer of a 20 Mb/s stream seals ~600 symbols of 332 B. 4096 rows
+  // is over a second of seals there. ~5.8 MB per layer at 1376 B.
   static constexpr size_t kSlackRows = 4096;
   // The backstop trips this many seals before a queued job's row would be
   // overwritten.

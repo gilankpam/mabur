@@ -303,9 +303,9 @@ struct RealMode {
   // handler, bound by install_nack_hook (rx_path.cpp) once txq exists.
   // Sized by [nack].ring_ms of base-layer history at
   // encoder.bitrate_max_kbps; env_len is the sealed base envelope (sw header
-  // + base symbol_size). Counters are per Telem period (exchanged at the 1 Hz
+  // + symbol_size). Counters are per Telem period (exchanged at the 1 Hz
   // build); nack_bad / retx_miss are drone-local only.
-  const size_t retx_env_len = static_cast<size_t>(mabur::sw::kSwHeaderLen) + static_cast<size_t>(cfg.fec.symbol_size[0]);
+  const size_t retx_env_len = static_cast<size_t>(mabur::sw::kSwHeaderLen) + static_cast<size_t>(cfg.fec.symbol_size());
   mabur::RetxRing retx;
   std::function<void(const uint8_t*, size_t)> nack_hook;
   std::atomic<uint64_t> nack_rx{0}, nack_bad{0}, retx_syms{0}, retx_refused{0}, retx_miss{0};

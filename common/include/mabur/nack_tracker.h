@@ -44,7 +44,6 @@ namespace mabur {
 
 struct NackCfg {
   bool enable = false;
-  int lookback = 256;        // symbols behind newest the erasure view scans (< fec.seq_horizon)
   int repeat_ms = 16;
   int max_tries = 2;         // 0 = observe only
   int min_lead_ms = 12;      // a request whose answer cannot land this long before the deadline is not sent

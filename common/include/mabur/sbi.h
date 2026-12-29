@@ -4,30 +4,6 @@
 #include <vector>
 namespace mabur {
 
-// Hard cap on one SBI body (one injected air frame's payload). No 802.11
-// constant enforces this in code — the chip accepts well past the 2304B
-// MSDU nominal via injection. An earlier 2900 B cap came from the
-// symbol-size sweep, where a 3207 B body lost 61.6% of frames whole
-// (docs/findings/2026-07-25-fec-symbol-size-328.md). No register explains
-// that loss (GS RX packet limit 12 kB, HT MPDU max 3839 B) and it predates
-// A-MPDU, so the cap is the HT MPDU ceiling — 3839 B less the 24 B MAC
-// header and 4 B FCS = 3811 B on air, which by the guard's formula below
-// (which under-counts by 13 + 2*bpb) is 3760 — to let the bench re-test
-// 9/10-block bodies. Bodies beyond 2900 B are UNPROVEN on air until that
-// test reports.
-//
-// NOTE: the config-load guard that enforces this (drone/src/config.cpp)
-// measures only bpb*(kSwHeaderLen + symbol_size) — the per-block SW-header
-// envelope — NOT the real air body. It excludes the 13B SBI header (11B
-// before ver 2's air_ms field) and the 2B per-block CRC that SbiPacker
-// actually adds on top, so the true body size is 13 + bpb*(16 + symbol_size)
-// — 13 + 2*bpb bytes more than what the guard computes (45B at bpb 16). The
-// 2900 constant carries slack for exactly this gap: proven bodies on air
-// measured 2887B actual against a 2848B-by-the-guard-formula config,
-// comfortably under 2900 either way (deployed geometry: 13 + 4*(16+332) =
-// 1405 B).
-inline constexpr int kMaxBodyBytes = 3760;
-
 // Sub-Block Integrity (SBI) framing constants. Byte-exact port of devourer's
 // tools/precoder/fec_subblock.py (SBI_MAGIC, SBI_HDR_LEN, SBI_HDR_STRUCT
 // "<HBBHBHHH" = MAGIC, VER, STREAM_ID, BLOCK_PAYLOAD, N_BLOCKS, Q_MS, ENC_US,

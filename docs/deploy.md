@@ -318,7 +318,7 @@ rather than reinterpreting it:
 | `key = true` / `false` | everything else |
 
 An int loads into a float field (`airtime_budget = 1` is fine); a float
-never loads into an int field (`symbol_size = 332.0` fails).
+never loads into an int field (`blocks_per_packet = 1.0` fails).
 
 Two ordering rules TOML imposes: top-level scalars must precede the first
 `[table]` header, and once `[[link.ladder]]` opens you cannot go back to
@@ -412,13 +412,12 @@ fails boot if either appears alongside `[[stats.out]]`
   export list is gone."
 
 **Scripted edits.** Keys sit under `[table]` headers rather than dotted
-paths, so a bare `sed -i 's/^symbol_size.*/symbol_size = 656/'` hits
-`[fec]` **and** `[msp]` — the same trap exists for `enable`, `window`,
-`port` and `host`. Anchor the range:
+paths, so a bare `sed` hits every table that has a key of that name:
+`enable`, `port` and `host` are the traps. Anchor the range:
 
-    sed -i '/^\[fec\]/,/^\[/ s/^symbol_size[[:space:]]*=.*/symbol_size = 656/' /etc/mabur.toml
+    sed -i '/^\[msp\]/,/^\[/ s/^symbol_size[[:space:]]*=.*/symbol_size = 1024/' /etc/mabur.toml
 
-The bundles column-align their `=` (`symbol_size     = 332`) — a naive
+The bundles column-align their `=` (`symbol_size    = 1312`) — a naive
 `^symbol_size = ` anchor matches nothing against that padding and sed
 still exits 0, so a hand-written replacement must tolerate the padding the
 way the anchor above does. Do not "fix" the bundle files' alignment to make

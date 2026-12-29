@@ -74,7 +74,8 @@ the radio drain, sid 0 only, and only while `[link.nack] enable`.
 
 **Inputs** (`NackInputs`): the decoder's erasure set
 (`SwDecoder::missing_sources(lookback)`: unknown seqs behind newest, above
-the live floor, ascending); `SwDecoder::source_state(seq)` (Unknown /
+the live floor, ascending; `lookback` is not a setting, it is 64 symbols per
+FEC block in a packet, so 64 at the default); `SwDecoder::source_state(seq)` (Unknown /
 Direct / Recovered / Retx / BelowFloor); the FrameStream tail view of the
 newest unfinished sid-0 frame (`count`, `max_idx`, `seq_at_max`,
 `last_progress_ms`); the ladder's own demote util (`vrx.ctl().util()`)
@@ -157,7 +158,6 @@ point the drone starts its own count over.
 ```toml
 [link.nack]          # absent = off
 enable    = true       # the bundle ships it on
-lookback  = 256      # symbols behind newest the erasure view scans; 8..4096, must be < fec.seq_horizon
 repeat_ms = 16       # 1..1000
 max_tries = 2        # 0..16; 0 = observe only
 min_lead_ms = 12     # 1..100; withhold a request this close to the deadline
@@ -166,7 +166,7 @@ min_lead_ms = 12     # 1..100; withhold a request this close to the deadline
 ## Drone: ring, handler, bucket
 
 **RetxRing** (`common/include/mabur/retx_ring.h`). Fixed slots of one
-sealed sid-0 envelope each (`kSwHeaderLen` 14 + `fec.symbol_size[0]`),
+sealed sid-0 envelope each (`kSwHeaderLen` 14 + the symbol size),
 indexed by `seq & (slots − 1)`, preallocated at startup. Size
 (`RetxRing::slots_for`):
 
@@ -174,8 +174,9 @@ indexed by `seq & (slots − 1)`, preallocated at startup. Size
 slots = next pow2 ≥ bitrate_max_kbps × 1000/8 × 0.6 × ring_ms/1000 / symbol_size + 1
 ```
 
-At the default `bitrate_max_kbps` 24000, `ring_ms` 150 and symbol size 332
-that is 814 → **1024 slots × 346 B ≈ 354 kB**. The ring is sized once at
+At the default `bitrate_max_kbps` 24000, `ring_ms` 150 and one 1376 B block
+per packet (`fec.blocks_per_packet` 1) that is 197 → **256 slots × 1390 B ≈
+356 kB**. The ring is sized once at
 startup from the boot config's `bitrate_max_kbps` and never resized: an
 `ENC_BITRATE_MAX` MAVLink set (`docs/vtx-config-mavlink.md`) changes the live
 bitrate knob `RcAgent` runs against, but not this allocation, so raising
@@ -217,15 +218,15 @@ retx counters; steps 2–3 (bucket refill, ring walk, take, pack) are
 **Bucket** (`drone/src/nack_bucket.h`). Tokens are symbols. Depth is
 `nack.burst_ms` (20) of air at the current op's delivered sid-0 rate,
 re-set at every verified NACK (`TokenBucket::depth_for`; growing it only
-raises the ceiling, shrinking it clamps what is held): about 75 symbols at
-mcs0/40, 146 at mcs1/40, 433 at mcs4/40 with the default efficiency
-tables. A fixed symbol depth would be a few ms of air at the top rung and
+raises the ceiling, shrinking it clamps what is held): about 19 symbols at
+mcs0/40, 36 at mcs1/40, 108 at mcs4/40 with the default efficiency
+tables and one block per packet. A fixed symbol depth would be a few ms of air at the top rung and
 tens of ms at the bottom one, refusing most of a demote cascade's requests;
 sizing it in air time keeps the burst equal at every rung. Tokens start
 full at 64 (before the first op is known). Refilled at each verified NACK at
 
 ```
-rate = delivered_mbps(op.ladder[0]) × 1e6/8 / 346 B × nack.air_pct/100   symbols/s
+rate = delivered_mbps(op.ladder[0]) × 1e6/8 / 1390 B × nack.air_pct/100   symbols/s
 ```
 
 (`delivered_mbps` = PHY rate × the air clock's per-MCS efficiency for the
@@ -313,7 +314,7 @@ per step, until the control shows ~30 base abandoned symbols/min (spec §8);
 the calibration runs so far are in the findings records below.
 
 **Arms** ([`tools/bench/nack/`](https://github.com/gilankpam/mabur-ground/blob/master/tools/bench/nack/)): `cfg/A0_control.toml` (`[link.nack]
-enable = false`) and `cfg/A1_nack.toml` (`enable = true`, lookback 256,
+enable = false`) and `cfg/A1_nack.toml` (`enable = true`,
 repeat_ms 16, max_tries 2), both the GS's live config pinned at
 `static_mcs 2` / `static_bw 40` / `static_overhead_base 0.5` /
 `static_overhead_enh 0.25` with `debug_log.enable`; `cfg/F0_control.toml` /
@@ -353,8 +354,6 @@ as-built gate against these criteria
   appending, so the export's `fill_ms` percentiles cover the window's
   first 4096 fills (`filled` and `fill_pps` still count all). With NACK on
   and the stats sideport off it sits full at 16 kB instead of growing.
-- `link.nack.lookback < fec.seq_horizon` is checked even without a
-  `[link.nack]` section (default 256: a `seq_horizon` ≤ 256 fails boot).
 - The stop rule reads the ladder controller's util, which static-pin mode
   never ticks: the stop rule is inert on a pinned link (all bench arms).
 - `TxQueue::push` sheds from the front when over cap, so under a heavy

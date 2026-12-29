@@ -118,10 +118,24 @@ TEST(the_removed_wall_keys_are_pruned) {
   CHECK(logged(r, "removed unknown radio.cal_flags_40"));
 }
 
+// A file tuned when the FEC block size was three keys keeps its overhead
+// and falls back to the default for the rest.
+TEST(a_tuned_pre_blocks_file_migrates) {
+  const MigrateResult r = migrate(
+      std::string("[fec]\nsymbol_size = 656\nwindow = 32\nblocks_per_body = [2, 2]\n"
+                  "base_overhead = 0.4\n") +
+      kVenc);
+  REQUIRE(r.ok);
+  CHECK(key_paths(r.text) == (std::set<std::string>{"fec.base_overhead", "venc.sensor_bin"}));
+  const Config c = load_text(r.text);
+  CHECK(c.fec.blocks_per_packet == 1);
+  CHECK(c.fec.base_overhead == 0.4);
+}
+
 TEST(bad_value_fails_without_output) {
-  const MigrateResult r = migrate(std::string("[fec]\nwindow = 9999\n") + kVenc);
+  const MigrateResult r = migrate(std::string("[fec]\nblocks_per_packet = 3\n") + kVenc);
   CHECK(!r.ok);
-  CHECK(r.error.find("fec.window") != std::string::npos);
+  CHECK(r.error.find("fec.blocks_per_packet") != std::string::npos);
 }
 
 // A line the parser refuses (a quoted key) is not an unknown key the

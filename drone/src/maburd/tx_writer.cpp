@@ -179,14 +179,13 @@ void tx_writer_loop(RealMode& m) {
   // Calibration flies radio.ldpc as the link flies it now. A RADIO_LDPC
   // set (refused while a run is open) may have moved it since boot, so the
   // engine is rebuilt with the live flag whenever it changes between runs.
-  // Capacity frames are the size of a video body at the configured
-  // geometry: the enhancement layer's, the bulk of video.
+  // Capacity frames are the size of a video body.
   auto make_cal_cfg = [&](bool ldpc) {
     CalSweepCfg c;
     c.ldpc = ldpc;
     c.capacity_frame_len =
-        13 + static_cast<size_t>(m.cfg.fec.blocks_per_body[1]) *
-                 (16 + static_cast<size_t>(m.cfg.fec.symbol_size[1]));
+        13 + static_cast<size_t>(m.cfg.fec.blocks_per_packet) *
+                 (16 + static_cast<size_t>(m.cfg.fec.symbol_size()));
     return c;
   };
   bool cal_ldpc = m.live_ldpc.load(std::memory_order_acquire);

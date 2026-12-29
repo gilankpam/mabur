@@ -6,6 +6,8 @@
 #include <vector>
 #include "mtest.h"
 #include "air_rate.h"
+#include "mabur/uep_decoder.h"
+#include "mabur/video_blocks.h"
 #include "nack_responder.h"
 using namespace mabur;
 
@@ -18,8 +20,9 @@ static std::vector<uint8_t> env_of(uint32_t seq) {
 }
 
 struct Rig {
-  RetxRing ring{64, kEnv};
-  NackResponder r{kEnv, 1};
+  RetxRing ring;
+  NackResponder r;
+  explicit Rig(size_t env_len = kEnv, int blocks = 1) : ring{64, env_len}, r{env_len, blocks} {}
   AirClockCfg air;
   NackDroneCfg cfg;
   std::vector<std::vector<uint8_t>> out;
@@ -109,6 +112,35 @@ TEST(op_sets_bucket_depth) {
   const auto t = r.ask(100, 40, 0, &op);
   CHECK(t.syms == static_cast<uint64_t>(std::floor(depth)));
   CHECK(t.refused == 40 - t.syms);
+}
+
+TEST(retransmits_decode_at_every_block_count) {
+  for (int blocks : {1, 2, 4}) {
+    const auto layers = video_layers(blocks, 0.5);
+    Rig r(sw::kSwHeaderLen + static_cast<size_t>(video_symbol_size(blocks)), blocks);
+    UepEncoder enc(layers, 15);
+    std::vector<uint32_t> seqs;
+    enc.set_source_tap([&](uint8_t, uint32_t seq, const uint8_t* env, size_t len) {
+      seqs.push_back(seq);
+      r.ring.put(seq, env, len);
+    });
+    // One frame of exactly 8 symbols.
+    const int usable = video_symbol_size(blocks) - 2 - static_cast<int>(Fragmenter::kHdrLen);
+    const std::vector<uint8_t> frame(static_cast<size_t>(8 * usable), 0x5A);
+    enc.add_frame(0, frame.data(), frame.size(), 1);
+    REQUIRE(seqs.size() == 8);
+
+    CHECK(r.ask(seqs.front(), 8).syms == 8);
+    CHECK(r.out.size() == static_cast<size_t>(8 / blocks));
+    UepDecoder dec(layers);
+    std::vector<DecodedFrag> got;
+    for (const auto& body : r.queue()) {
+      CHECK(body.size() == 1405);
+      for (auto& f : dec.add_body(body.data(), body.size(), 1)) got.push_back(std::move(f));
+    }
+    REQUIRE(got.size() == 8);
+    for (const auto& f : got) CHECK(f.retx);
+  }
 }
 
 MTEST_MAIN

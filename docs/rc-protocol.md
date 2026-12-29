@@ -230,8 +230,9 @@ then symbol_size bytes of symbol
 - A repair symbol is a GF(256) combination of the window. Its coefficients
   come from `repair_key` by a frozen rule (`common/include/mabur/sw_wire.h`).
 
-The shipped geometry is 4 blocks of 332-byte symbols: 13 + 4 × (2 + 14 +
-332) = 1405 B per body.
+A video body carries 1, 2 or 4 blocks (the drone's `fec.blocks_per_packet`,
+default 1), of 1376, 680 or 332-byte symbols. Each comes to the same body
+size: 13 + 1 × (2 + 14 + 1376) = 13 + 4 × (2 + 14 + 332) = 1405 B.
 
 Probe bodies are SBI bodies, but each block holds a 9-byte probe header
 plus deterministic fill instead of an FEC envelope

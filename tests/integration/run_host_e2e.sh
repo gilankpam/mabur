@@ -24,17 +24,16 @@ trap 'rm -rf "$TMP"' EXIT
 echo "== clean pipe: all reachable frames must reconstruct byte-exact =="
 "$MABURD" -c bundle/mabur.default.toml --dry-run --in "$FIX" --out "$TMP/f0.bin"
 python3 tools/bench/decode_bodies.py --frames "$TMP/f0.bin" --fixture "$FIX" \
-  --symbol-size 332,332 --max-stream 0
+  --symbol-size 1376,1376 --max-stream 0
 
 echo "== 20% body loss: critical stream must still fully deliver =="
 "$MABURD" -c bundle/mabur.default.toml --dry-run --in "$FIX" --out "$TMP/f1.bin"
-# Seed pinned to 2, the lowest that clears: a frame is solved from its own
-# repairs alone, and this fixture's small frames pack into so few bodies that
-# a 20%-drop roll can take more of one than its repairs replace (seed 1 loses
-# one frame of the reachable 7). That is a genuine capacity edge, not a
-# decoder bug.
+# Seed 1 is the lowest that clears (2-20 do too). The roll is still pinned: a
+# frame is solved from its own repairs alone, and most frames here are one
+# source body and two repairs, so a roll that takes all three loses the frame.
+# That is a genuine capacity edge, not a decoder bug.
 python3 tools/bench/decode_bodies.py --frames "$TMP/f1.bin" --fixture "$FIX" \
-  --symbol-size 332,332 --drop-pct 20 --seed 2 --min-critical 1.0 --max-stream 0
+  --symbol-size 1376,1376 --drop-pct 20 --seed 1 --min-critical 1.0 --max-stream 0
 
 echo "== RCF application: profile HT mcs4 after frame 1 changes BASE radiotap MCS =="
 python3 - "$TMP/rc.bin" <<'EOF'
@@ -56,19 +55,19 @@ EOF
 # the RCF -- their sid-0 (base) share rides the new BASE mcs (scored mcs 4,
 # same-rate pairs -- both slots ride the scored mcs, no rate
 # split), while the sid-1 (enh) share, now unshed once the RCF lands, rides
-# alongside on its own stream at the same mcs. --after 8 skips exactly the
-# IDR's bodies: this fixture's ~3 kB IDR access unit packs into 8 bodies
-# under the bundle's scalar-332/window-32/bpb-4/overhead-0.5 geometry in
-# force before the RCF lands (verified empirically against this exact
-# fixture+config; a bundle FEC geometry change would need to re-derive this
+# alongside on its own stream at the same mcs. --after 9 skips exactly the
+# IDR's bodies: this fixture's ~3 kB IDR access unit is 3 source bodies of
+# one 1376-byte block, plus 6 repair bodies at the 2.0 overhead in force
+# before the RCF lands (verified empirically against this exact
+# fixture+config; another fec.blocks_per_packet would need to re-derive this
 # count). --stream 0 keeps the mcs check scoped to BASE, since ENH rides a
 # different mcs derivation entirely.
 python3 tools/bench/decode_bodies.py --frames "$TMP/f2.bin" --fixture "$FIX" \
-  --symbol-size 332,332 --expect-mcs 4 --stream 0 --after 8
+  --symbol-size 1376,1376 --expect-mcs 4 --stream 0 --after 9
 
 echo "== full 2-stream recovery: all 13 frames byte-exact post-RCF =="
 python3 tools/bench/decode_bodies.py --frames "$TMP/f2.bin" --fixture "$FIX" \
-  --symbol-size 332,332
+  --symbol-size 1376,1376
 
 echo "== f2.bin RCF carries probe_profile 0xFF: no probe stream at all =="
 python3 - "$TMP/f2.bin" <<'PYCHK'
