@@ -716,11 +716,11 @@ observability only and does not gate the mode.
   (`frame_pipeline_rate_change_reanchors_the_period_instead_of_booking_holes`).
 - **What the ladder needs under the thin stream.**
   1. **The probe gate's sample floor must stay under the thin stream's
-     window.** At `low_power.fps` × bpb 4 the gate's 500 ms window holds
-     `fps × 2` expected probe symbols. Keep `link.probe.min_syms` (16)
-     below `2 × low_power.fps`, or the gate reads NoInfo and holds every
-     promote while disarmed. The 90-body clean streak simply takes longer
-     at the lower AU rate. Pinned by
+     window.** At `low_power.fps` the gate's 500 ms window holds `fps / 2`
+     expected probe symbols per block in a packet
+     (`fec.blocks_per_packet`). Keep `link.probe.min_syms` below that, or
+     the gate reads NoInfo and holds every promote while disarmed. The
+     90-body clean streak simply takes longer at the lower AU rate. Pinned by
      `probe_gate_has_information_at_the_low_power_au_rate`.
   2. **The loss ratios are more sensitive.** A thin stream puts fewer
      symbols in each 500 ms window, so one lost aggregate reads as a

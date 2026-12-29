@@ -13,10 +13,10 @@ different versions exchange only the frozen handshake
 in BOTH directions, so the symptom is no control link and no video.
 Restarting either daemon does not fix a version mismatch; finish the
 deploy. The RC wire goldens live in
-`tests/test_rc.cpp`. `RC_VERSION` 20 (the drone measures its own TX walls) is a flag day like
-every other bump, and it also removes the drone's per-width wall-table and
-coding-flag config keys: a config that still has one fails boot, and the
-old binary refuses a config without them. On the drone,
+`tests/test_rc.cpp`. `RC_VERSION` 21 is a flag day like every other bump.
+A drone config that still has a removed key (the per-width wall tables and
+coding-flag keys, `fec.symbol_size`, `fec.window`, `fec.blocks_per_body`)
+fails boot. On the drone,
 `bundle/install.sh` and the over-the-air install remove those lines
 themselves (below); by hand: stop `maburd`, run the new binary's
 `maburd --migrate-config`, swap the binary, start. Then `maburgs` with

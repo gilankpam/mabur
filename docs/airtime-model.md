@@ -155,9 +155,9 @@ thinner than one body with no reach-back from the next frame to cover
 it (that frame's own repairs are held to *its* end too), and at high
 overhead it holds more than it needs to. Sizing the hold from
 `blocks_per_body` and `overhead` instead ties the frame-end batch
-directly to that economics. With the default window and overheads, the
-held tail is never narrower than about one body's worth of repair
-blocks; the clamp to `window` only binds when `overhead <
+directly to that economics. With the 128-symbol window and the default
+overheads, the held tail is never narrower than about one body's worth of
+repair blocks; the clamp to `window` only binds when `overhead <
 blocks_per_body / window` — a repair rate thin enough that one body's
 credit takes longer than a whole window of seals to accrue.
 

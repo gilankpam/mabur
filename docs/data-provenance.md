@@ -1622,3 +1622,23 @@ comparison:
   repeat within about 4 steps where the sweep repeated within about 1
   (`docs/findings/2026-11-28-wall-probe-fit.md`). Walls from the two
   builds are not pooled.
+
+## 2026-12-29 — FEC block size follows the drone: RC_VERSION 21
+
+A video packet now carries 1, 2 or 4 FEC blocks of 1376, 680 or 332 B
+(before: always 4 of 332 B), and each frame's repairs cover only that
+frame. What changed for a recording or a comparison:
+
+- **RC_VERSION 21.** No field changes; the block size is read from the SBI
+  header. A drone and GS at different versions do not link.
+- **Config.** The drone keys `fec.symbol_size`, `fec.window` and
+  `fec.blocks_per_body` are removed; `fec.blocks_per_packet` (default 1) is
+  new.
+- **Counts.** Every block or symbol count in `fec.log`, `ctl.log`,
+  `probe.log` and the sideport drops 4x at the default.
+- **Loss shape.** Repairs cover only their own frame, so a frame is lost to
+  shorter bursts than before, but a lost frame no longer weakens the next
+  one.
+- **Stream start.** Losses before the first source a decoder hears (at a
+  join or a reset) are not counted.
+- Recordings from the two sides of the change are not pooled.
