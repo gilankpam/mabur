@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "air_rate.h"
+#include "mabur/sw_wire.h"
 
 namespace mabur {
 
@@ -31,7 +32,12 @@ NackResponder::Tally NackResponder::answer(const rc::Nack& n, const AppliedOp* o
       if (!ring.get(seq, env_.data())) { ++t.miss; continue; }
       if (!bucket_.take(cost)) { ++t.refused; continue; }
       ++t.syms;
-      auto body = packer_.add_one(env_.data(), env_.size());
+      // A source of a frame cut into equal packets is shorter than the slot.
+      sw::SwHeader h;
+      size_t n = env_.size();
+      if (sw::parse_header(env_.data(), env_.size(), &h) && h.symbol_size > 0)
+        n = std::min(n, sw::kSwHeaderLen + static_cast<size_t>(h.symbol_size));
+      auto body = packer_.add_one(env_.data(), n);
       if (!body.empty()) out.push_back(std::move(body));
     }
   }

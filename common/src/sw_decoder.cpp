@@ -1,6 +1,7 @@
 #include "mabur/sw_decoder.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include "mabur/gf256.h"
 #include "mabur/sw_wire.h"
@@ -246,14 +247,22 @@ std::vector<std::vector<uint8_t>> SwDecoder::add_symbol(const uint8_t* env, size
   std::vector<std::vector<uint8_t>> out;
   sw::SwHeader h;
   if (!sw::parse_header(env, len, &h)) return out;
-  if (h.symbol_size != cfg_.symbol_size ||
-      len != sw::kSwHeaderLen + static_cast<size_t>(cfg_.symbol_size)) {
+  // A symbol may arrive cut short (a frame sent as equal packets): the bytes
+  // it leaves out are zero, in its sources and so in their repairs.
+  if (h.symbol_size == 0 || h.symbol_size > cfg_.symbol_size ||
+      len != sw::kSwHeaderLen + static_cast<size_t>(h.symbol_size)) {
     ++symbols_dropped_bad_cfg_;
     return out;
   }
   ++symbols_in_;
-  const uint8_t* payload = env + sw::kSwHeaderLen;
   const size_t ss = static_cast<size_t>(cfg_.symbol_size);
+  std::vector<uint8_t> padded;
+  const uint8_t* payload = env + sw::kSwHeaderLen;
+  if (h.symbol_size < ss) {
+    padded.assign(ss, 0);
+    std::memcpy(padded.data(), payload, h.symbol_size);
+    payload = padded.data();
+  }
 
   if (!h.repair) {
     if (!have_seq_) {

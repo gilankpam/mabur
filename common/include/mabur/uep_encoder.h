@@ -123,6 +123,9 @@ class UepEncoder {
   // Sets one layer's FEC overhead to ov, literal (apply_op_to_uep's and the
   // debug-HTTP override's knob).
   void set_layer_overhead(int stream_id, double ov);
+  // SPIKE length scan: frame k goes out at symbol size lo + k % (hi - lo + 1)
+  // where the frame fits one window at that size. lo >= hi turns it off.
+  void set_len_sweep(int lo, int hi) { sweep_lo_ = lo; sweep_hi_ = hi; }
 
   void set_shed(int stream_id, bool shed);
 
@@ -180,6 +183,8 @@ class UepEncoder {
   void drain_layer(Layer& layer, std::vector<UepBody>& out, bool join);
 
   std::array<Layer, 2> layers_;
+  // SPIKE length scan: packet (symbol) sizes [lo, hi] stepped by frame number.
+  int sweep_lo_ = 0, sweep_hi_ = 0;
   uint16_t frame_no_ = 0;   // SPIKE: one counter across the layers, sent in every packet
   int flush_ms_;
 };

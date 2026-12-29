@@ -50,7 +50,11 @@ std::vector<uint8_t> SbiPacker::take_body() {
 }
 
 std::vector<uint8_t> SbiPacker::add_one(const uint8_t* env, size_t len) {
-  if (static_cast<int>(len) != block_payload_) return {};
+  // One block per body may be shorter than the configured size (a frame cut
+  // into equal packets); the header still names the configured size.
+  if (static_cast<int>(len) > block_payload_ || len == 0 ||
+      (static_cast<int>(len) != block_payload_ && blocks_per_body_ != 1))
+    return {};
   if (n_pending_ == 0) begin_body();
   const uint16_t crc = crc16_ccitt(env, len);
   body_.push_back(static_cast<uint8_t>(crc & 0xFF));
@@ -95,6 +99,15 @@ SbiUnpackResult sbi_unpack(const uint8_t* body, size_t len, int block_payload) {
   const uint8_t* region = body + SBI_HDR_LEN;
   const size_t region_len = len - static_cast<size_t>(SBI_HDR_LEN);
   r.n_blocks = static_cast<int>(region_len / stride);
+  if (r.n_blocks == 0 && region_len > 2) {
+    // One short block: the body ends where the block does.
+    r.n_blocks = 1;
+    if (crc16_ccitt(region + 2, region_len - 2) == sbi_rd_u16(region))
+      r.survivors.emplace_back(region + 2, region + region_len);
+    else
+      ++r.n_failed;
+    return r;
+  }
   for (int i = 0; i < r.n_blocks; ++i) {
     const uint8_t* off = region + static_cast<size_t>(i) * stride;
     const uint16_t crc_field = sbi_rd_u16(off);

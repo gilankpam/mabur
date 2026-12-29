@@ -18,6 +18,10 @@ std::array<uint32_t, 2> random_initial_seqs() {
   for (auto& s : seqs) s = dist(gen);
   return seqs;
 }
+
+// The fragment size a frame may use: the place to step over a packet length
+// the radio does not deliver. No such length is known in the scanned range.
+int air_len_usable(int usable, int max_usable) { return std::min(usable, max_usable); }
 }  // namespace
 
 UepEncoder::UepEncoder(const std::array<UepLayerCfg, 2>& layers, int flush_ms,
@@ -72,13 +76,31 @@ void UepEncoder::add_frame(int stream_id, const uint8_t* data, size_t len,
   // Fragmenter::chunk_count's exact chunk count, which fragment() below will
   // also produce, one SwEncoder seal per chunk (modulo the usual
   // concatenation packing).
-  const size_t n = Fragmenter::chunk_count(len, layer.usable);
+  size_t n = Fragmenter::chunk_count(len, layer.usable);
+  // Equal-size packets: a frame that fits one window is cut into its n
+  // packets evenly, so none of them carries padding beyond n - 1 bytes.
+  int usable = layer.usable;
+  size_t sym = 0;
+  if (layer.bpb == 1 && len > 0 && n <= static_cast<size_t>(layer.sw.window())) {
+    usable = static_cast<int>((len + n - 1) / n);
+    if (sweep_hi_ > sweep_lo_) {
+      // SPIKE length scan: frame k is sent at a packet size set by its number.
+      const int u = sweep_lo_ + frame_no_ % (sweep_hi_ - sweep_lo_ + 1) -
+                    static_cast<int>(Fragmenter::kHdrLen) - 2;
+      if (u >= 1 && u <= layer.usable &&
+          Fragmenter::chunk_count(len, u) <= static_cast<size_t>(layer.sw.window()))
+        usable = u;
+    }
+    usable = air_len_usable(usable, layer.usable);
+    n = Fragmenter::chunk_count(len, usable);
+    sym = static_cast<size_t>(usable) + Fragmenter::kHdrLen + 2;
+  }
   layer.sw.begin_frame(
-      n, frame_hold_syms(n, layer.sw.window(), layer.sw.overhead(), layer.bpb), frame_no_++);
+      n, frame_hold_syms(n, layer.sw.window(), layer.sw.overhead(), layer.bpb), frame_no_++, sym);
   const SwEnvSink es = env_sink(layer, sink);
   // Fragment header + frame bytes go straight into the envelope buffer as
   // two spans: no fragment vector, no envelope vector, no packer copies.
-  layer.frag.fragment(data, len, layer.usable,
+  layer.frag.fragment(data, len, usable,
                       [&](const uint8_t* hdr, const uint8_t* chunk, size_t n2) {
                         layer.sw.add_packet(hdr, Fragmenter::kHdrLen, chunk, n2, es);
                       });

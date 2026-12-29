@@ -108,7 +108,10 @@ class SwEncoder {
   // count the actual seals over- or undershoot is tolerated: the hold
   // boundary just lands wherever frame_seals_ crosses frame_front_,
   // right-sized guess or not.
-  void begin_frame(size_t n_syms, size_t hold_syms, int frame_no = -1);
+  // sym_size: this frame's symbols are cut to that many bytes on the wire
+  // (sources and repairs alike), so a frame that does not fill its packets
+  // sends no padding. 0 or a frame without frame info = the configured size.
+  void begin_frame(size_t n_syms, size_t hold_syms, int frame_no = -1, size_t sym_size = 0);
 
   // The configured repair-symbols-per-source-symbol ratio (SwConfig::overhead),
   // for a caller sizing frame_hold_syms's hold from this encoder's own config.
@@ -251,7 +254,8 @@ class SwEncoder {
   // Envelope construction shared by the sync and (later) async paths; pure
   // reader of ring rows [start_slot, start_slot + window_len).
   std::vector<uint8_t> build_repair(uint32_t repair_key, uint32_t header_seq,
-                                    int window_len, size_t start_slot, bool frame = false) const;
+                                    int window_len, size_t start_slot, bool frame = false,
+                                    size_t sym = 0) const;
 
   struct AsyncState {  // heap-held so SwEncoder stays movable
     std::atomic<int> outstanding{0};
@@ -316,6 +320,7 @@ class SwEncoder {
   bool frame_info_ = false;
   uint16_t frame_no_ = 0;
   uint8_t frame_n_ = 0, frame_r_ = 0, frame_ridx_ = 0;
+  size_t fs_ = 0;   // symbol bytes on the wire for the frame in progress
   uint64_t sources_out_ = 0, repairs_out_ = 0;
   size_t oversize_drops_ = 0;
 

@@ -175,10 +175,22 @@ TEST(sbi_add_one_matches_add) {
     if (!f.empty()) got.push_back(f);
     CHECK(b.flush_one().empty());  // nothing pending twice
     CHECK(got == want);
-    // wrong-length envelope: neither form emits, neither form corrupts
-    uint8_t junk[5] = {1, 2, 3, 4, 5};
-    CHECK(a.add(junk, 5).empty());
-    CHECK(b.add_one(junk, 5).empty());
+    // An envelope longer than the block: neither form emits or corrupts. A
+    // shorter one is refused where a body holds several blocks; with one
+    // block per body it goes out as a short body that unpacks to itself.
+    uint8_t big[21] = {1, 2, 3, 4, 5};
+    CHECK(a.add(big, 21).empty());
+    CHECK(b.add_one(big, 21).empty());
+    const auto shortb = b.add_one(big, 5);
+    if (bpb == 1) {
+      REQUIRE(shortb.size() == static_cast<size_t>(mabur::SBI_HDR_LEN) + 2 + 5);
+      const auto u = mabur::sbi_unpack(shortb.data(), shortb.size(), 20);
+      CHECK(u.header_ok && u.n_blocks == 1 && u.n_failed == 0);
+      REQUIRE(u.survivors.size() == 1);
+      CHECK(u.survivors[0] == std::vector<uint8_t>(big, big + 5));
+    } else {
+      CHECK(shortb.empty());
+    }
   }
 }
 

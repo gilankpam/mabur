@@ -15,7 +15,13 @@ TEST(every_block_count_fills_the_same_packet) {
     framewire::pack_frame_hdr(framewire::FrameHdr{}, unit.data());
     const auto bodies = enc.add_frame(0, unit.data(), unit.size(), 1);
     REQUIRE(!bodies.empty());
-    CHECK(bodies.front().body.size() == 1405);
+    // One block per packet cuts the frame into equal packets: 15 sources
+    // of 20008 bytes, and their repairs, all one size and none padded out.
+    if (n == 1) {
+      for (const auto& b : bodies) CHECK(b.body.size() == 1371);
+    } else {
+      CHECK(bodies.front().body.size() == 1405);
+    }
     const int bp = sbi_peek_block_payload(bodies.front().body.data(), bodies.front().body.size());
     CHECK(bp == static_cast<int>(sw::kSwHeaderLen) + video_symbol_size(n));
     CHECK(video_blocks_for(bp) == n);

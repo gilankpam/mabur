@@ -36,6 +36,7 @@ SwEncoder::SwEncoder(const SwConfig& cfg, uint32_t initial_seq, FecWorker* worke
   if (cfg_.window < 2) cfg_.window = 2;
   if (cfg_.window > sw::kMaxWindow) cfg_.window = sw::kMaxWindow;
   stride_ = (static_cast<size_t>(cfg_.symbol_size) + 15) & ~static_cast<size_t>(15);
+  fs_ = static_cast<size_t>(cfg_.symbol_size);
   // Only queued jobs read rows after later seals; a sync encoder builds each
   // repair at its seal from the newest window and needs no slack.
   cap_ = static_cast<size_t>(cfg_.window) + (worker_ ? kSlackRows : 0);
@@ -77,17 +78,17 @@ void SwEncoder::add_packet(const uint8_t* a, size_t alen, const uint8_t* b, size
                            const SwEnvSink& sink) {
   if (async_) drain_done(sink);
   const size_t len = alen + blen;
-  if (static_cast<int>(len) > cfg_.max_packet_size()) {
+  if (len + 2 > fs_) {
     ++oversize_drops_;
     return;
   }
   const size_t needed = 2 + len;
-  const size_t remaining = static_cast<size_t>(cfg_.symbol_size) - cur_len_;
+  const size_t remaining = fs_ - cur_len_;
   if (needed > remaining) seal_current(sink);
   append_to_current(a, alen, b, blen);
 }
 
-void SwEncoder::begin_frame(size_t n_syms, size_t hold_syms, int frame_no) {
+void SwEncoder::begin_frame(size_t n_syms, size_t hold_syms, int frame_no, size_t sym_size) {
   frame_active_ = true;
   frame_front_ = n_syms - std::min(hold_syms, n_syms);
   frame_seals_ = 0;
@@ -101,6 +102,9 @@ void SwEncoder::begin_frame(size_t n_syms, size_t hold_syms, int frame_no) {
     frame_r_ = static_cast<uint8_t>(std::min<size_t>(r, 255));
     frame_ridx_ = 0;
   }
+  // The caller flushed the frame before, so no symbol is half built.
+  const size_t ss = static_cast<size_t>(cfg_.symbol_size);
+  fs_ = frame_info_ && cur_len_ == 0 && sym_size >= 3 && sym_size < ss ? sym_size : ss;
 }
 
 void SwEncoder::seal_current(const SwEnvSink& sink) {
@@ -111,7 +115,7 @@ void SwEncoder::seal_current(const SwEnvSink& sink) {
 
   sw::SwHeader h;
   h.repair = false;
-  h.symbol_size = static_cast<uint16_t>(cfg_.symbol_size);
+  h.symbol_size = static_cast<uint16_t>(fs_);
   h.seq = next_seq_;
   if (frame_info_) {
     h.frame = true;
@@ -119,7 +123,7 @@ void SwEncoder::seal_current(const SwEnvSink& sink) {
     h.repair_key = sw::frame_key(frame_no_, static_cast<uint8_t>(frame_seals_), frame_r_);
   }
   sw::pack_header(env_buf_.data(), h);
-  sink(env_buf_.data(), sw::kSwHeaderLen + ss);
+  sink(env_buf_.data(), sw::kSwHeaderLen + fs_);
 
   // A ring row stays readable for kSlackRows seals after leaving the
   // window; wait only while an unfinished queued job may still read the
@@ -153,12 +157,15 @@ void SwEncoder::seal_current(const SwEnvSink& sink) {
 std::vector<uint8_t> SwEncoder::build_repair(uint32_t repair_key,
                                              uint32_t header_seq,
                                              int window_len,
-                                             size_t start_slot, bool frame) const {
-  const size_t ss = static_cast<size_t>(cfg_.symbol_size);
+                                             size_t start_slot, bool frame, size_t sym) const {
+  // A frame cut to shorter symbols: its rows are zero past that length, so
+  // the repair is built and sent that short too.
+  const size_t ss = sym ? sym : static_cast<size_t>(cfg_.symbol_size);
+  const size_t span = (ss + 15) & ~static_cast<size_t>(15);
   sw::SwHeader h;
   h.repair = true;
   h.frame = frame;
-  h.symbol_size = static_cast<uint16_t>(cfg_.symbol_size);
+  h.symbol_size = static_cast<uint16_t>(ss);
   h.seq = header_seq;
   h.window_len = static_cast<uint8_t>(window_len);
   h.repair_key = repair_key;
@@ -171,14 +178,14 @@ std::vector<uint8_t> SwEncoder::build_repair(uint32_t repair_key,
   env.reserve(sw::kSwHeaderLen + stride_);
   sw::pack_header(env, h);
   const size_t off = env.size();
-  env.insert(env.end(), stride_, 0);
+  env.insert(env.end(), span, 0);
 
   uint8_t coeffs[sw::kMaxWindow];
   const uint8_t* rows[sw::kMaxWindow];
   sw::repair_coeffs(repair_key, window_len, coeffs);
   for (int i = 0; i < window_len; ++i)
     rows[i] = ring_ + ((start_slot + static_cast<size_t>(i)) % cap_) * stride_;
-  gf::lincomb_rows(env.data() + off, rows, coeffs, window_len, stride_);
+  gf::lincomb_rows(env.data() + off, rows, coeffs, window_len, span);
   env.resize(off + ss);
   return env;
 }
@@ -202,6 +209,7 @@ void SwEncoder::emit_or_enqueue_repair(const SwEnvSink& sink, bool inline_build)
   FecRepairJob j;
   j.eng = this;
   j.frame = frame_info_;
+  j.sym = static_cast<uint16_t>(fs_);
   j.repair_key = frame_info_ ? sw::frame_key(frame_no_, frame_ridx_++, frame_r_) : repair_key_++;
   j.header_seq = next_seq_ - static_cast<uint32_t>(wl);
   j.window_len = wl;
@@ -209,7 +217,8 @@ void SwEncoder::emit_or_enqueue_repair(const SwEnvSink& sink, bool inline_build)
   ++repairs_out_;
   tail_repair_pending_ = false;
   if (!async_ || inline_build) {
-    const auto env = build_repair(j.repair_key, j.header_seq, j.window_len, j.start_slot, j.frame);
+    const auto env =
+        build_repair(j.repair_key, j.header_seq, j.window_len, j.start_slot, j.frame, j.sym);
     sink(env.data(), env.size());
     return;
   }
@@ -262,7 +271,7 @@ void SwEncoder::run_job(const FecRepairJob& j, bool queued) {
   // exist only when async_ is set.
   assert(async_);
   const uint64_t t0 = gauge_now_us();
-  auto env = build_repair(j.repair_key, j.header_seq, j.window_len, j.start_slot, j.frame);
+  auto env = build_repair(j.repair_key, j.header_seq, j.window_len, j.start_slot, j.frame, j.sym);
   async_->gauge_jobs.fetch_add(1, std::memory_order_relaxed);
   async_->gauge_build_us.fetch_add(gauge_now_us() - t0,
                                    std::memory_order_relaxed);
@@ -371,6 +380,7 @@ void SwEncoder::flush(const SwEnvSink& sink) {
     tail_repair_pending_ = false;
     frame_active_ = false;
     frame_info_ = false;
+    fs_ = static_cast<size_t>(cfg_.symbol_size);
   } else if (tail_repair_pending_ && count_ > 0) {
     emit_or_enqueue_repair(sink);
   }

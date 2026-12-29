@@ -20,6 +20,7 @@ struct FecRepairJob {
   uint32_t header_seq = 0;  // h.seq (window start) captured at credit time
   int window_len = 0;
   size_t start_slot = 0;    // ring slot of the window's oldest row
+  uint16_t sym = 0;   // symbol bytes on the wire, 0 = the configured size
   bool frame = false;       // header carries kFlagFrame
 };
 

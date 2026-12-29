@@ -12,7 +12,7 @@ channels   = [40, 64, 112, 144]   # the channel set, same as the ground station'
                                   # if it fails), mabur-ground docs/channel-select.md "Config".
 width      = 20        # the ground station sets the width from its ladder (docs/bw40.md)
 power_mode = "none"      # "none" = card's default TX power; "offset" = fly the walls the drone measured (/etc/mabur.walls)
-tx_threads = 4           # parallel USB senders; 4 is needed to reach full link speed
+tx_threads = 1           # one USB sender: packets leave in the order they were built
 ldpc       = true        # LDPC coding on every frame. false only for an RTL8821AU ground card (it can't decode LDPC); costs ~2-3 dB of range
 cca        = true        # carrier sense: wait for other Wi-Fi on the channel before sending. false = never wait (other networks cannot stall the video); needs a restart
 

@@ -1,5 +1,6 @@
 // Real mode: the hot (encode) thread body (real_mode.h).
 
+#include <cstdlib>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -56,6 +57,14 @@ void hot_loop(RealMode& m) {
   // unpinned). Sending it to kRestCore is what makes the policy a win.
   FecWorker fec_worker(two_core_target() ? kRestCore : -1);
   UepEncoder uep(m.cfg.uep_layers(), m.cfg.fec.flush_ms, &fec_worker);
+  // SPIKE length scan: MABUR_SPIKE_SWEEP=lo:hi steps the packet size by frame.
+  if (const char* sw = std::getenv("MABUR_SPIKE_SWEEP")) {
+    int lo = 0, hi = 0;
+    if (std::sscanf(sw, "%d:%d", &lo, &hi) == 2) {
+      uep.set_len_sweep(lo, hi);
+      std::fprintf(stderr, "maburd: SPIKE packet size scan %d..%d\n", lo, hi);
+    }
+  }
   uep.set_source_tap([&m](uint8_t sid, uint32_t seq, const uint8_t* env, size_t n) {
     if (sid == 0) m.retx.put(seq, env, n);  // base layer only (fec-nack)
   });

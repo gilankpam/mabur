@@ -179,12 +179,13 @@ class SwDecoder:
 
     def add_symbol(self, env):
         out = []
-        if len(env) != SW_HDR_LEN + self.ss:
+        if len(env) < SW_HDR_LEN:
             return out
         magic, flags, ss, seq, wl, key = SW_HDR.unpack_from(env)
-        if magic != SW_MAGIC or ss != self.ss:
+        # A symbol may be cut short on the wire: the bytes left out are zero.
+        if magic != SW_MAGIC or not 0 < ss <= self.ss or len(env) != SW_HDR_LEN + ss:
             return out
-        payload = bytearray(env[SW_HDR_LEN:])
+        payload = bytearray(env[SW_HDR_LEN:]) + bytearray(self.ss - ss)
         if not (flags & FLAG_REPAIR):
             if seq in self.known:
                 return out

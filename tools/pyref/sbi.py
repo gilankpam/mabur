@@ -132,6 +132,14 @@ def unpack(body: bytes, block_payload: int) -> dict:
     region = body[SBI_HDR_LEN :]
     stride = 2 + block_payload
     result["n_blocks"] = len(region) // stride
+    if result["n_blocks"] == 0 and len(region) > 2:
+        # One short block (a frame cut into equal packets): it ends with the body.
+        result["n_blocks"] = 1
+        if struct.unpack_from("<H", region)[0] == SubBlockPacker._crc16_ccitt(region[2:]):
+            result["survivors"].append(region[2:])
+        else:
+            result["n_failed"] += 1
+        return result
 
     for i in range(result["n_blocks"]):
         off = i * stride
