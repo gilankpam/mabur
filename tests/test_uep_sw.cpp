@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "frame_fixture.h"
-#include "mabur/fec_worker.h"
 #include "mabur/sbi.h"
 #include "mabur/sw_wire.h"
 #include "mabur/frame_wire.h"
@@ -32,7 +31,6 @@ namespace {
 struct SimResult {
   uint64_t sent = 0, delivered = 0;
   uint64_t bodies = 0, bodies_dropped = 0;
-  uint64_t backlog_drops = 0;  // stream-1 repairs forfeited at kMaxBacklogJobs
 };
 
 // One frame unit for `stream`: FrameHdr + one Annex-B NAL whose type matches
@@ -70,8 +68,8 @@ std::array<UepLayerCfg, 2> layers_for(int symbol_size, int bpb_base, int window)
 }
 
 SimResult run_sim(const std::array<UepLayerCfg, 2>& layers, int n_frames,
-                  double drop_pct, int burst_len, FecWorker* worker = nullptr) {
-  UepEncoder enc(layers, /*flush_ms=*/15, worker);
+                  double drop_pct, int burst_len) {
+  UepEncoder enc(layers, /*flush_ms=*/15);
   UepDecoder dec(layers);
 
   std::mt19937 drop_rng(7);
@@ -103,12 +101,6 @@ SimResult run_sim(const std::array<UepLayerCfg, 2>& layers, int n_frames,
     ++r.sent;
     auto bodies = enc.add_frame(1, unit.data(), unit.size(), now);
     consume(bodies);
-    // Simulated time has no wall-clock gaps between frames, so a starved
-    // worker (a loaded CI runner) falls kMaxBacklogJobs behind and the
-    // encoder forfeits repairs by design. Let it catch up each frame: the
-    // async checks compare recovery, not how a slow core degrades.
-    if (worker)
-      while (worker->depth() != 0) std::this_thread::yield();
     if (i % 30 == 29) {
       now += 15;
       auto flushed = enc.poll(now);
@@ -119,7 +111,6 @@ SimResult run_sim(const std::array<UepLayerCfg, 2>& layers, int n_frames,
   auto tail = enc.flush_all();
   consume(tail);
   r.delivered = got.completed().size();
-  r.backlog_drops = enc.take_fec_gauge(1).backlog_drops;
   return r;
 }
 
@@ -208,34 +199,25 @@ std::vector<sw::SwHeader> headers_of(const UepBody& b, int block_payload) {
 }
 
 // Shared shape check for a 150-source-symbol enh frame (layers_for(164, 4,
-// 128), past its 128-symbol window): the frame-end batch is one body of 8
-// repairs, each spanning the capped window and ending at the frame's last
-// source, with exactly 16 sources (the held tail) between the last mid-frame
-// repair and that body.
-void expect_capped_frame_tail(const std::vector<UepBody>& bodies, int block_payload) {
+// 128), past its 128-symbol window): it goes out as two parts of 75 sources,
+// each followed by its own 38 repairs, which cover that part and nothing else.
+void expect_two_parts(const std::vector<UepBody>& bodies, int block_payload) {
   std::vector<sw::SwHeader> flat;
   for (auto& b : bodies) {
     auto hs = headers_of(b, block_payload);
     flat.insert(flat.end(), hs.begin(), hs.end());
   }
-  uint32_t last_src_seq = 0;
-  for (auto& h : flat) if (!h.repair) last_src_seq = h.seq;
-
-  REQUIRE(flat.size() >= 8);
-  const auto tail_hdrs = headers_of(bodies.back(), block_payload);
-  REQUIRE(tail_hdrs.size() == 8);
-  for (auto& h : tail_hdrs) {
-    CHECK(h.repair);
-    CHECK(h.window_len == kFrameWindowCap);
-    CHECK(h.seq + h.window_len == last_src_seq + 1);
+  REQUIRE(flat.size() == 2 * (75 + 38));
+  for (size_t part = 0; part < 2; ++part) {
+    const size_t at = part * (75 + 38);
+    const uint32_t first = flat[at].seq;
+    for (size_t i = 0; i < 75; ++i) CHECK(!flat[at + i].repair && flat[at + i].seq == first + i);
+    for (size_t i = 75; i < 75 + 38; ++i) {
+      CHECK(flat[at + i].repair);
+      CHECK(flat[at + i].window_len == 75);
+      CHECK(flat[at + i].seq == first);
+    }
   }
-
-  const size_t tail = flat.size() - 8;
-  size_t run = 0;
-  while (run < tail && !flat[tail - 1 - run].repair) ++run;
-  CHECK(run == 16);
-  REQUIRE(tail > run);
-  CHECK(flat[tail - 1 - run].repair);  // the last mid-frame repair
 }
 
 }  // namespace
@@ -355,74 +337,6 @@ TEST(losses_in_a_running_stream_are_counted) {
   CHECK(r.syms_abandoned == 7);
 }
 
-// Async worker through the full UEP pipeline: zero loss must deliver 100%
-// (repairs trailing their sources is invisible to the decoder), and lossy
-// delivery must match the sync pipeline within noise (the drop pattern
-// shifts because repairs pack into different bodies, hence the tolerance).
-TEST(uep_async_no_loss_delivers_everything) {
-  FecWorker worker;
-  SimResult r = run_sim(layers_for(332, 2, 64), 1000, 0.0, 1, &worker);
-  CHECK(r.delivered == r.sent);
-}
-
-TEST(uep_async_recovers_under_loss_like_sync) {
-  SimResult sync_r = run_sim(layers_for(332, 2, 64), 1000, 5.0, 3);
-  FecWorker worker;
-  SimResult async_r = run_sim(layers_for(332, 2, 64), 1000, 5.0, 3, &worker);
-  CHECK(async_r.backlog_drops == 0);
-  CHECK(pct(async_r) >= pct(sync_r) - 1.0);
-}
-
-// fec-join-delete: the frame-end flush no longer waits for
-// the worker, so add_frame ships sources (plus whatever repairs are already
-// built) and collect() harvests the rest once the worker finishes — as
-// bodies of the right stream, with the packer's partial group flushed so
-// nothing lingers until the next frame. 150 source symbols (> the 128-symbol
-// window) so the frame's front still spends credit through the worker
-// as usual — frame_hold_syms only holds its last 16 syms, built inline at
-// flush() — leaving something for collect() to harvest.
-TEST(uep_collect_harvests_repairs_the_frame_left_behind) {
-  auto layers = layers_for(164, 4, 128);
-  FecWorker worker;
-  worker.set_held(true);
-  UepEncoder enc(layers, 15, &worker);
-  UepDecoder dec(layers);
-  std::mt19937 rng(42);
-  const uint64_t now = 1000;
-  auto unit = make_unit(/*stream=*/1, 0, 150 * 156 - 8, rng);  // 150 symbols exactly
-  auto frame_bodies = enc.add_frame(1, unit.data(), unit.size(), now);
-  CHECK(!frame_bodies.empty());
-  std::vector<UepBody> harvested;
-  auto sink = [&](UepBody&& b) { harvested.push_back(std::move(b)); };
-  enc.collect(sink);
-  CHECK(harvested.empty());  // worker held: nothing finished yet
-  worker.set_held(false);
-  // Wait for the worker to finish all the frame's repairs: a job can finish
-  // after the first harvest, and between the last harvest and the check.
-  for (int i = 0; i < 3000 && enc.repairs_outstanding(1); ++i) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    enc.collect(sink);
-  }
-  CHECK(!enc.repairs_outstanding(1));
-  enc.collect(sink);
-  REQUIRE(!harvested.empty());
-  for (auto& b : harvested) CHECK(b.stream_id == 1);
-  // Once idle, a second harvest finds nothing pending anywhere.
-  std::vector<UepBody> again;
-  enc.collect([&](UepBody&& b) { again.push_back(std::move(b)); });
-  CHECK(again.empty());
-  // Everything decodes: sources + late repairs are one consistent stream.
-  mtest::FragCollector got;
-  for (auto& b : frame_bodies)
-    for (auto& d : dec.add_body(b.body.data(), b.body.size(), now)) got.add(d);
-  for (auto& b : harvested)
-    for (auto& d : dec.add_body(b.body.data(), b.body.size(), now)) got.add(d);
-  CHECK(got.completed().size() == 1);
-  // Repairs did ship: the harvested bodies carry the front's worker-built
-  // repairs (the frame-end batch ships inline, already in frame_bodies).
-  CHECK(enc.take_fec_gauge(1).jobs > 0);
-}
-
 // UepEncoder declares every frame (begin_frame/frame_hold_syms), so the
 // frame's sources always close their body before the frame-end repairs
 // ship in one of their own: one lost body cannot take a frame's tail
@@ -464,14 +378,14 @@ TEST(small_frame_end_repairs_cover_the_whole_frame_in_their_own_body) {
   CHECK(repair_body_sizes[1] == 7);
 }
 
-TEST(big_frame_tail_has_one_body_of_repairs_behind_it) {
+TEST(big_frame_goes_out_as_parts_with_their_own_repairs) {
   auto layers = layers_for(164, 4, 128);
   UepEncoder enc(layers, 15);
   std::mt19937 rng(42);
   auto unit = make_unit(/*stream=*/1, 0, 150 * 156 - 8, rng);  // 150 symbols exactly
   auto bodies = enc.add_frame(1, unit.data(), unit.size(), 1000);
   const int bp = static_cast<int>(sw::kSwHeaderLen) + 164;
-  expect_capped_frame_tail(bodies, bp);
+  expect_two_parts(bodies, bp);
 }
 
 // A frame inside the window holds every repair to its end and each repair
@@ -513,45 +427,6 @@ TEST(frame_inside_the_cap_is_covered_whole_by_its_end_batch) {
   for (auto& h : last) { CHECK(h.repair); CHECK(h.window_len == 90); }
 }
 
-// frame_hold_syms re-sizes the hold from the layer's CURRENT overhead each
-// time add_frame declares a new frame, not just at UepEncoder construction:
-// one encoder runs a 0.5-overhead frame, then a 0.25-overhead one right
-// after set_layer_overhead, and the tail-run length tracks the change.
-TEST(overhead_change_moves_the_tail_start) {
-  auto layers = layers_for(164, 4, 64);
-  UepEncoder enc(layers, 15);
-  std::mt19937 rng(42);
-  const int bp = static_cast<int>(sw::kSwHeaderLen) + 164;
-
-  auto tail_run = [&](const std::vector<UepBody>& bodies) {
-    std::vector<sw::SwHeader> flat;
-    for (auto& b : bodies) {
-      auto hs = headers_of(b, bp);
-      flat.insert(flat.end(), hs.begin(), hs.end());
-    }
-    const auto tail_hdrs = headers_of(bodies.back(), bp);
-    REQUIRE(tail_hdrs.size() == 8);  // ceil(32 * 0.25) == ceil(16 * 0.5) == 8
-    for (auto& h : tail_hdrs) CHECK(h.repair);
-    const size_t tail = flat.size() - 8;
-    size_t run = 0;
-    while (run < tail && !flat[tail - 1 - run].repair) ++run;
-    return run;
-  };
-
-  // layers_for's default overhead (0.5): T = ceil(8/0.5) = 16.
-  auto unit1 = make_unit(/*stream=*/1, 0, 150 * 156 - 8, rng);  // 150 symbols exactly
-  auto bodies1 = enc.add_frame(1, unit1.data(), unit1.size(), 1000);
-  CHECK(tail_run(bodies1) == 16);
-
-  // Same encoder, next frame: set_layer_overhead takes effect immediately
-  // (sw_encoder.h), so frame_hold_syms sizes THIS frame's hold from the new
-  // 0.25 -- T = ceil(8/0.25) = 32.
-  enc.set_layer_overhead(1, 0.25);
-  // 152 symbols: a front of 120 leaves no credit over, so the batch is 8.
-  auto unit2 = make_unit(/*stream=*/1, 1, 152 * 156 - 8, rng);  // 152 symbols exactly
-  auto bodies2 = enc.add_frame(1, unit2.data(), unit2.size(), 2000);
-  CHECK(tail_run(bodies2) == 32);
-}
 
 TEST(shed_frame_leaves_no_frame_state) {
   auto layers = layers_for(164, 4, 128);
@@ -565,7 +440,7 @@ TEST(shed_frame_leaves_no_frame_state) {
   auto unit = make_unit(/*stream=*/1, 1, 150 * 156 - 8, rng);
   auto bodies = enc.add_frame(1, unit.data(), unit.size(), 1000);
   const int bp = static_cast<int>(sw::kSwHeaderLen) + 164;
-  expect_capped_frame_tail(bodies, bp);
+  expect_two_parts(bodies, bp);
 }
 
 // The whole point of a frame-end batch in its own body: losing the body
@@ -599,85 +474,5 @@ TEST(late_loss_recovered_by_the_frame_end_batch) {
   CHECK(got.completed().size() == 1);
 }
 
-// Same guarantee, for a frame past the window cap: drop a body that sits
-// entirely inside the held tail (the frame's last 16 sources —
-// frame_hold_syms(150, 128, 0.5, 8) == 16) with no repair envelope riding
-// along in it -- e.g. the body holding S87..S94. The held tail carries no
-// repairs among its own sources (those ship only in the frame-end batch),
-// so a body that straddles the front/tail boundary (mixing a front-window
-// repair in with some tail sources) would recover on its own; only an
-// all-tail-sources body isolates the frame-end batch as the sole recovery
-// path.
-TEST(big_frame_late_loss_recovered_by_the_tail_batch) {
-  auto layers = layers_for(164, 4, 128);
-  UepEncoder enc(layers, 15);
-  UepDecoder dec(layers);
-  std::mt19937 rng(42);
-  auto unit = make_unit(/*stream=*/1, 0, 150 * 156 - 8, rng);  // 150 symbols exactly
-  auto bodies = enc.add_frame(1, unit.data(), unit.size(), 1000);
-  const int bp = static_cast<int>(sw::kSwHeaderLen) + 164;
-
-  std::vector<sw::SwHeader> flat;
-  for (auto& b : bodies) {
-    auto hs = headers_of(b, bp);
-    flat.insert(flat.end(), hs.begin(), hs.end());
-  }
-  uint32_t last_src_seq = 0;
-  for (auto& h : flat) if (!h.repair) last_src_seq = h.seq;
-  const uint32_t tail_start = last_src_seq - 15;  // the held tail's 16 seqs
-
-  // The body whose envelopes are ALL held-tail sources: no repair, and
-  // every seq >= tail_start.
-  size_t drop_idx = bodies.size();
-  for (size_t i = 0; i < bodies.size(); ++i) {
-    auto hs = headers_of(bodies[i], bp);
-    if (hs.empty()) continue;
-    const bool all_tail_src = std::all_of(hs.begin(), hs.end(), [&](const sw::SwHeader& h) {
-      return !h.repair && h.seq >= tail_start;
-    });
-    if (all_tail_src) { drop_idx = i; break; }
-  }
-  REQUIRE(drop_idx < bodies.size());
-
-  // The frame-end repair batch: the body/bodies whose envelopes are all
-  // repairs. UepEncoder closes a frame's tail sources before shipping the
-  // repairs that protect them, so these never mix with source envelopes.
-  std::vector<size_t> repair_bodies;
-  for (size_t i = 0; i < bodies.size(); ++i) {
-    auto hs = headers_of(bodies[i], bp);
-    if (!hs.empty() &&
-        std::all_of(hs.begin(), hs.end(), [](const sw::SwHeader& h) { return h.repair; }))
-      repair_bodies.push_back(i);
-  }
-  REQUIRE(!repair_bodies.empty());
-
-  {
-    mtest::FragCollector got;
-    for (size_t i = 0; i < bodies.size(); ++i) {
-      if (i == drop_idx) continue;  // one whole all-tail-sources body dropped
-      for (auto& d : dec.add_body(bodies[i].body.data(), bodies[i].body.size(), 1000))
-        got.add(d);
-    }
-    CHECK(got.completed().size() == 1);
-  }
-
-  // Negative control: drop the same body AND the frame-end batch that
-  // would otherwise recover it. The held tail has no repairs of its own
-  // and the next frame's repairs don't exist in this single-frame test, so
-  // with the batch gone too the unit must NOT be delivered -- proving the
-  // batch, not something else, is what recovered it above.
-  {
-    UepDecoder dec2(layers);
-    mtest::FragCollector got2;
-    for (size_t i = 0; i < bodies.size(); ++i) {
-      if (i == drop_idx) continue;
-      if (std::find(repair_bodies.begin(), repair_bodies.end(), i) != repair_bodies.end())
-        continue;
-      for (auto& d : dec2.add_body(bodies[i].body.data(), bodies[i].body.size(), 1000))
-        got2.add(d);
-    }
-    CHECK(got2.completed().size() == 0);
-  }
-}
 
 MTEST_MAIN

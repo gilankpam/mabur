@@ -46,17 +46,8 @@ void hot_loop(RealMode& m) {
   uint64_t last_ring_stats_ms = 0;
   bool vanish_boot_zeroed = false;  // first link-establish zeroes counters
 
-  // Async FEC worker (promoted after hardware acceptance): always on.
-  // Declared before the UepEncoder so engine dtors join their jobs first.
-  //
-  // The explicit pin is load-bearing, not tidiness: this thread is
-  // spawned BY the hot thread, so it INHERITS the hot thread's core-1
-  // affinity and lands on the producer's core — the one placement that
-  // is strictly worse than no policy at all (measured:
-  // cpu_us 11.5 ms and flush-join 3.2-3.7 ms, vs 9 ms / 0.4 ms
-  // unpinned). Sending it to kRestCore is what makes the policy a win.
-  FecWorker fec_worker(two_core_target() ? kRestCore : -1);
-  UepEncoder uep(m.cfg.uep_layers(), m.cfg.fec.flush_ms, &fec_worker);
+  // Every repair is built on this thread as its part of the frame ends.
+  UepEncoder uep(m.cfg.uep_layers(), m.cfg.fec.flush_ms);
   // SPIKE length scan: MABUR_SPIKE_SWEEP=lo:hi steps the packet size by frame.
   if (const char* sw = std::getenv("MABUR_SPIKE_SWEEP")) {
     int lo = 0, hi = 0;
@@ -87,14 +78,11 @@ void hot_loop(RealMode& m) {
   mabur::WindowStat split_ring, split_cpu;  // split_cpu.n is the frame count
   // sink_us: time inside the streaming sink (SBI patch + stamps +
   // txq.push/notify) — the per-body wakeup-chain half of cpu_us; the
-  // remainder minus join_wait is the frag/GF-credit/SBI-pack feed itself.
+  // remainder is the frag/GF/SBI-pack feed itself.
   uint64_t split_sink_sum_us = 0;
 
-  // fec_worker gauge: per-layer split of
-  // dq_split's cpu_us into wait-on-worker (join spins) vs the hot thread's
-  // own work, plus the worker's per-repair build cost and queue depth.
-  // take_fec_gauge's sums are cumulative — keep last-window copies and
-  // diff here; the maxima reset inside the take.
+  // Repair-build cost per layer: take_fec_gauge's sums are cumulative, so
+  // keep last-window copies and diff here.
   SwEncoder::SwFecGauge fec_gauge_prev[UepEncoder::kNumStreams]{};
 
   while (!g_devourer_should_stop) {
@@ -159,26 +147,6 @@ void hot_loop(RealMode& m) {
     VencFrameMeta meta{};
     int n = fsrc.read(fbuf.data(), fbuf.size(), 5, &meta);
     const uint64_t t_read_us = now_steady_us();
-    if (n <= 0) {
-      // Between frames: the frame-end flush does not wait
-      // for the FEC worker, so the repairs it was still building ship here,
-      // on the ring-read timeout, ≤5 ms after the frame. No AU owns these
-      // bodies (au_first stays false, enc_us stays the packer's zero
-      // placeholder, like poll's idle tail) but their air is real: book it
-      // and release the feed_batch group.
-      bool any = false;
-      uep.collect([&](UepBody&& b) {
-        const uint64_t p_us = now_steady_us();
-        b.enqueued_ms = static_cast<uint32_t>(p_us / 1000);
-        b.pushed_us = p_us;
-        const size_t body_bytes = b.body.size();
-        const int body_sid = b.stream_id;
-        m.txq.push(std::move(b));
-        m.air_clock.book(p_us, body_bytes, body_sid);
-        any = true;
-      });
-      if (any) m.txq.flush();
-    }
     if (n > 0) {
       // A parameter set rebuilt the pipeline: frames from here on carry
       // the new slice geometry. The rebuild also recreated the ring, so
@@ -341,31 +309,14 @@ void hot_loop(RealMode& m) {
       for (int sid = 0; sid < UepEncoder::kNumStreams; ++sid) {
         const auto g = uep.take_fec_gauge(sid);
         const auto& p = fec_gauge_prev[sid];
-        const uint64_t jobs = g.jobs - p.jobs;
-        const uint64_t build_us = g.build_us - p.build_us;
-        const uint64_t joins = g.join_waits - p.join_waits;
-        const uint64_t wait_us = g.join_wait_us - p.join_wait_us;
         const uint64_t frame_end = g.frame_end_repairs - p.frame_end_repairs;
         const uint64_t frame_end_us = g.frame_end_us - p.frame_end_us;
-        if (jobs > 0 || joins > 0 || frame_end > 0 ||
-            g.backlog_drops != p.backlog_drops) {
+        // The name and the zero are what the bench analysis still reads.
+        if (frame_end > 0)
           std::fprintf(stderr,
-              "maburd fec_worker sid=%d: jobs=%llu build_us/job=%llu "
-              "inline=%llu joins=%llu join_wait_us mean=%llu max=%llu "
-              "qdepth_max=%llu backlog_drops=%llu frame_end=%llu "
-              "frame_end_us/rep=%llu\n",
-              sid,
-              (unsigned long long)jobs,
-              (unsigned long long)(jobs ? build_us / jobs : 0),
-              (unsigned long long)(g.inline_full - p.inline_full),
-              (unsigned long long)joins,
-              (unsigned long long)(joins ? wait_us / joins : 0),
-              (unsigned long long)g.join_wait_max_us,
-              (unsigned long long)g.enq_depth_max,
-              (unsigned long long)(g.backlog_drops - p.backlog_drops),
-              (unsigned long long)frame_end,
+              "maburd fec_worker sid=%d: backlog_drops=0 frame_end=%llu frame_end_us/rep=%llu\n",
+              sid, (unsigned long long)frame_end,
               (unsigned long long)(frame_end ? frame_end_us / frame_end : 0));
-        }
         fec_gauge_prev[sid] = g;
       }
     }

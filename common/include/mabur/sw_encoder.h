@@ -1,15 +1,9 @@
 #pragma once
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <memory>
-#include <mutex>
 #include <vector>
 namespace mabur {
-
-class FecWorker;
-struct FecRepairJob;
 
 // How many of a declared frame's trailing seals hold their repair credit to
 // the frame end (SwEncoder::begin_frame's hold_syms argument): 0 if overhead
@@ -27,10 +21,8 @@ size_t frame_hold_syms(size_t n_syms, int window, double overhead, int blocks_pe
 // the frame size; a bigger frame falls under frame_hold_syms's tail rule.
 constexpr int kFrameWindowCap = 128;
 
-// Receives one complete envelope (header + symbol) the moment it is
-// sealed or drained. The pointer is valid only for the call: sources
-// point into the encoder's reusable envelope buffer, repairs into the
-// worker's envelope vector about to be freed.
+// Receives one complete envelope (header + symbol) the moment it is sealed
+// or built. The pointer is valid only for the call.
 using SwEnvSink = std::function<void(const uint8_t* env, size_t len)>;
 
 // Config for the systematic sliding-window RLC FEC scheme (the sole FEC
@@ -75,26 +67,7 @@ class SwEncoder {
   // survive process restarts (UepEncoder, linkbench tx_main) should pass a
   // random draw (residual collision odds ~2^-11 against kResetSpan=2^20
   // over a ~2^32 seq space).
-  // worker: optional shared FEC worker. nullptr (default)
-  // = repairs are built synchronously inside add_packet/flush exactly as
-  // before — same bytes, same order (this mode is what every pre-async test
-  // pins, and the inline fallback when the worker queue is full). Non-null
-  // = repairs are enqueued; their envelopes surface at a later
-  // add_packet/flush return. Envelope BYTES are identical either way; only
-  // emission order relaxes, which SwDecoder tolerates (no ordering
-  // contract). Move the encoder only while no repairs are outstanding
-  // (queued jobs hold a pointer to it) — in practice, at construction time
-  // only, which is what UepEncoder does.
-  explicit SwEncoder(const SwConfig& cfg, uint32_t initial_seq = 0,
-                     FecWorker* worker = nullptr);
-  ~SwEncoder();  // joins outstanding async repairs
-  SwEncoder(SwEncoder&&) = default;
-  SwEncoder& operator=(SwEncoder&&) = default;
-
-  // Worker-thread entry point (called by FecWorker::loop): builds the
-  // queued repair envelope from the ring and parks it for the next drain.
-  // Not user API.
-  void execute_repair_job(const FecRepairJob& job);
+  explicit SwEncoder(const SwConfig& cfg, uint32_t initial_seq = 0);
 
   // Declares the next frame: n_syms is the caller's best guess at how many
   // symbols it will seal (the actual count sent before the next flush() may
@@ -138,7 +111,6 @@ class SwEncoder {
   void add_packet(const uint8_t* a, size_t alen, const uint8_t* b, size_t blen,
                   const SwEnvSink& sink);
   void flush(const SwEnvSink& sink);
-  void collect(const SwEnvSink& sink);
   // Seals a partially-filled symbol (if any) with its credited repairs and
   // nothing more: lets UepEncoder close the frame's source body before
   // flush() emits the frame-end repairs into a body of their own.
@@ -150,48 +122,8 @@ class SwEncoder {
   // frame) -- or, for an undeclared stream, emits one tail repair so a
   // burst tail is recoverable without waiting for the next source. The
   // tail repair fires at most once per sealed source (idle re-flushes are
-  // no-ops, so UepEncoder's repeated poll cannot spam repairs). Async
-  // mode: does NOT wait for the worker (fec-join-delete) — returns
-  // whatever repairs are already built; the rest surface at a later
-  // add_packet/flush/collect drain, or at finish().
+  // no-ops, so UepEncoder's repeated poll cannot spam repairs).
   std::vector<std::vector<uint8_t>> flush();
-
-  // Async mode: joins every outstanding repair and returns them (what
-  // flush() used to do at frame end). Shutdown (UepEncoder::flush_all) and
-  // tests only — never on the per-frame path. Sync mode: returns empty.
-  std::vector<std::vector<uint8_t>> finish();
-
-  // Async mode: returns the repairs the worker has finished since the last
-  // drain, never waits. The hot loop's between-frames harvest. Sync mode:
-  // returns empty.
-  std::vector<std::vector<uint8_t>> collect();
-
-  // Async mode: true while a queued or in-flight repair has not been
-  // parked for the next drain. Sync mode: false.
-  bool repairs_outstanding() const;
-
-  // Worker backlog bound: a credited repair is skipped (booked in
-  // SwFecGauge::backlog_drops) when the shared worker queue already holds
-  // this many jobs: a repair that would ship that late is worth less than
-  // the frame it delays. Below FecWorker's 512-slot queue. The worker shares
-  // its core with the tx/usb wakeups the feed itself triggers, so the queue
-  // peaks deeper than feed-time arithmetic says. A slow
-  // core degrades to fewer repairs, never to a blocked producer or a
-  // pinned venc ring. Row safety does not rest on this bound or on a
-  // build time: the producer checks the oldest queued job's first row
-  // before every seal (oldest_job_row_at_risk).
-  static constexpr uint32_t kMaxBacklogJobs = 256;
-
-  // How many seals after the oldest unfinished queued job's first row the
-  // producer goes on without waiting for the worker (the ring-row backstop
-  // trips at the seal that reaches this age, never before). A job queued
-  // later may read up to window - 1 rows before that row (a declared
-  // frame's repairs are shorter than the undeclared ones after it), so the
-  // reach stops that far short of the ring.
-  // Test surface.
-  size_t job_row_reach() const {
-    return cap_ - static_cast<size_t>(cfg_.window) + 1 - kRowMargin;
-  }
 
   // Takes effect immediately (no block boundary to wait for).
   void set_overhead(double overhead) { cfg_.overhead = overhead; }
@@ -201,98 +133,30 @@ class SwEncoder {
   uint64_t sources_out() const { return sources_out_; }
   uint64_t repairs_out() const { return repairs_out_; }
 
-  // Async-path gauge (fec-compute handover): splits the hot
-  // thread's per-AU wall into wait-on-worker vs its own work, and exposes
-  // the worker's per-repair build cost + queue depth. Sums/counts are
-  // cumulative — the reader diffs across report windows; the *_max fields
-  // are window maxima, reset by take_fec_gauge(). Every field but the last
-  // two is zero in sync mode (no worker); frame_end_repairs/frame_end_us
-  // are built inline by the hot thread itself, so they count in both modes.
+  // Cumulative cost of the repairs built as declared frames end; the reader
+  // diffs across report windows.
   struct SwFecGauge {
-    uint64_t jobs = 0;             // repairs built via execute_repair_job
-    uint64_t build_us = 0;         // wall µs inside those builds
-    uint64_t inline_full = 0;      // queue-full inline fallbacks (hot thread)
-    uint64_t join_waits = 0;       // waits for the worker that actually spun
-    uint64_t join_wait_us = 0;     // hot-thread µs spent spinning in them
-    uint64_t join_wait_max_us = 0; // window max (reset on take)
-    uint64_t enq_depth_max = 0;    // window max worker-queue depth at enqueue
-    uint64_t backlog_drops = 0;    // repairs skipped at kMaxBacklogJobs
     uint64_t frame_end_repairs = 0; // repairs built in a begin_frame'd flush()
     uint64_t frame_end_us = 0;      // wall µs spent building them AND
                                      // running the whole downstream sink
-                                     // call on each one (UepEncoder's SBI
-                                     // pack, CRC, and the TX push of any
-                                     // body that completes)
+                                     // call on each one
   };
-  // Producer-thread-only, like add_packet/flush (it resets the window-max
-  // fields in place).
-  SwFecGauge take_fec_gauge();
+  SwFecGauge take_fec_gauge() const { return {gauge_frame_end_repairs_, gauge_frame_end_us_}; }
 
  private:
   // Sealed symbols live in one contiguous 16 B-aligned fixed-stride ring of
-  // cfg_.window rows, plus kSlackRows when async (not a deque of vectors).
-  // The slack keeps a row readable for kSlackRows further seals after it
-  // leaves the window — the async repair path queues jobs that reference
-  // ring rows by slot instead of copying the window. With no frame-end join the
-  // worker may legitimately trail the producer by a full backlog
-  // (kMaxBacklogJobs repairs), and the row backstop must stay a backstop.
-  // Rows are up to 1376 B, so a 128-row build then reads about 4x the bytes
-  // of one over 332 B rows. At 1 block per packet only frames over 128
-  // packets reach the worker; the rest is built on the calling thread.
-  // ~5.8 MB per layer at 1376 B.
-  static constexpr size_t kSlackRows = 4096;
-  // The backstop trips this many seals before a queued job's row would be
-  // overwritten.
-  static constexpr uint32_t kRowMargin = 2;
-  // Queued jobs whose first row the producer remembers (job_start_). A power
-  // of two above FecWorker's default queue, so it is never the bound in
-  // production; a queue with more slots than this builds the excess inline.
-  static constexpr uint32_t kTrackJobs = 1024;
+  // cfg_.window rows: a repair is built at its seal from the newest window.
 
   void append_to_current(const uint8_t* a, size_t alen, const uint8_t* b, size_t blen);
   void seal_current(const SwEnvSink& sink);
-  // Envelope construction shared by the sync and (later) async paths; pure
-  // reader of ring rows [start_slot, start_slot + window_len).
+  // Pure reader of ring rows [start_slot, start_slot + window_len).
   std::vector<uint8_t> build_repair(uint32_t repair_key, uint32_t header_seq,
                                     int window_len, size_t start_slot, bool frame = false,
                                     size_t sym = 0) const;
 
-  struct AsyncState {  // heap-held so SwEncoder stays movable
-    std::atomic<int> outstanding{0};
-    std::mutex done_m;
-    std::vector<std::vector<uint8_t>> done;
-    // Gauge sums the WORKER thread increments (the hot thread only reads);
-    // heap-held with the rest so the encoder stays movable.
-    std::atomic<uint64_t> gauge_jobs{0}, gauge_build_us{0};
-    // Queued jobs the worker has finished. The queue is FIFO with one
-    // consumer, so job number done_n is this encoder's oldest unfinished one.
-    std::atomic<uint32_t> done_n{0};
-  };
-
-  // Sync mode: builds and returns the repair inline (today's exact
-  // behavior). Async mode: enqueues (or builds inline on queue-full) and
-  // returns nothing now. Both allocate key/counters identically.
-  // inline_build: build and sink now even in async mode (begin_frame's
-  // frame-end batch, so it never waits for a harvest).
-  void emit_or_enqueue_repair(const SwEnvSink& sink, bool inline_build = false);
-  // Builds one job's envelope and parks it for the next drain. queued: the
-  // job came through the worker's queue and counts in done_n.
-  void run_job(const FecRepairJob& job, bool queued);
-  void drain_done(const SwEnvSink& sink);
-  // Spins (relaxed + one acquire load) until no jobs are outstanding.
-  // Reached only from finish() (shutdown/tests) and the destructor — never
-  // per frame. Worst wait = the whole backlog (≤ kMaxBacklogJobs builds);
-  // the hot-thread watchdog (hot_beat) covers a wedged worker.
-  void join();
-  // Ring-row backstop: true when the seal about to be written could land
-  // on a row an unfinished queued job still reads (job_row_reach). A worker
-  // that is busy but not that far behind never trips it: a slow core costs
-  // repairs (kMaxBacklogJobs), not a waiting producer. The wait loop reads
-  // relaxed (no barrier per spin); the per-seal check reads acquire.
-  bool oldest_job_row_at_risk(std::memory_order mo = std::memory_order_relaxed) const;
-  // Spins until the backstop no longer trips: as long as the jobs that
-  // need the row take, not the whole backlog.
-  void wait_rows_free();
+  // Builds one repair over the newest window (a declared frame: over its
+  // own symbols only) and hands it to sink.
+  void emit_repair(const SwEnvSink& sink);
 
   SwConfig cfg_;
   size_t stride_ = 0, cap_ = 0, count_ = 0, next_slot_ = 0;
@@ -324,19 +188,6 @@ class SwEncoder {
   uint64_t sources_out_ = 0, repairs_out_ = 0;
   size_t oversize_drops_ = 0;
 
-  FecWorker* worker_ = nullptr;
-  std::unique_ptr<AsyncState> async_;  // null in sync mode
-  // Producer-owned: seq of the first row each queued job reads, by job
-  // number modulo kTrackJobs, and how many jobs went into the queue.
-  std::vector<uint32_t> job_start_;
-  uint32_t enq_n_ = 0;
-
-  // Hot-thread-owned halves of SwFecGauge (see above for field semantics).
-  uint64_t gauge_inline_full_ = 0;
-  uint64_t gauge_join_waits_ = 0, gauge_join_wait_us_ = 0;
-  uint64_t gauge_join_wait_max_us_ = 0;  // window max
-  uint64_t gauge_enq_depth_max_ = 0;     // window max
-  uint64_t gauge_backlog_drops_ = 0;
   uint64_t gauge_frame_end_repairs_ = 0, gauge_frame_end_us_ = 0;
 };
 

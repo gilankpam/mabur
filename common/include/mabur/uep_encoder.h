@@ -6,7 +6,6 @@
 #include <random>
 #include <vector>
 
-#include "mabur/fec_worker.h"
 #include "mabur/frag.h"
 #include "mabur/sbi.h"
 #include "mabur/sw_encoder.h"
@@ -70,22 +69,15 @@ class UepEncoder {
  public:
   static constexpr int kNumStreams = 2;
 
-  // worker: optional shared async FEC worker handed to every layer's
-  // SwEncoder (see sw_encoder.h). nullptr = fully synchronous, today's
-  // exact behavior.
-  UepEncoder(const std::array<UepLayerCfg, 2>& layers, int flush_ms = 15,
-             FecWorker* worker = nullptr);
+  UepEncoder(const std::array<UepLayerCfg, 2>& layers, int flush_ms = 15);
 
   // Frame-unit ingest: data = FrameHdr + Annex-B frame, stream_id already
   // chosen by the caller (classify_frame + the producer's IDR flag). Drops
   // the frame if that stream is shed (counted in dropped()), otherwise
-  // declares the frame to that layer's SwEncoder (begin_frame, sized from
-  // Fragmenter::chunk_count and frame_hold_syms) before fragmenting
-  // (usable = fec.max_packet_size() - Fragmenter::kHdrLen) and feeding each
-  // fragment through the sliding-window encoder and SBI packer; seal() then
-  // flush() close the frame, spending its held tail credit as the
-  // frame-end repair batch (docs/airtime-model.md "Repairs at the frame
-  // end") instead of a separate tail repair.
+  // cuts it into parts of at most one window of packets and sends each part
+  // as its own FEC frame: its fragments through the encoder and SBI packer,
+  // then the part's repairs, built here as the part ends
+  // (docs/airtime-model.md "Repairs at the frame end").
   std::vector<UepBody> add_frame(int stream_id, const uint8_t* data, size_t len,
                                  uint64_t now_ms);
 
@@ -100,21 +92,9 @@ class UepEncoder {
   // (no add_frame activity) for >= flush_ms.
   std::vector<UepBody> poll(uint64_t now_ms);
 
-  // Flushes every layer in stream_id ascending order: sliding-window flush,
-  // join the async worker (SwEncoder::finish), feed each resulting envelope
-  // to the SBI packer, then SBI flush. Shutdown/replay only.
+  // Flushes every layer in stream_id ascending order: encoder flush, then
+  // SBI flush. Shutdown/replay only.
   std::vector<UepBody> flush_all();
-
-  // Between-frames harvest (fec-join-delete): for each layer,
-  // packs the repairs the worker has finished since the last drain and,
-  // once that layer has nothing outstanding, flushes the packer's partial
-  // group as a short body so the frame's last repairs ship now instead of
-  // riding with the next frame. Never waits. The hot loop calls it on
-  // every venc-ring read timeout (≤5 ms apart).
-  void collect(const UepBodySink& sink);
-  bool repairs_outstanding(int sid) const {
-    return layers_[static_cast<size_t>(sid)].sw.repairs_outstanding();
-  }
 
   // Sets both layers' FEC overhead to ov, literal — no scaling, no clamp
   // beyond SwEncoder's own.
@@ -141,9 +121,8 @@ class UepEncoder {
 
   uint64_t dropped(int stream_id) const;
 
-  // Per-layer async-FEC gauge passthrough (fec-compute handover);
-  // see SwEncoder::SwFecGauge for field semantics + the window-max reset.
-  // Same sid clamping as add_frame; hot-thread-only like the rest.
+  // Per-layer repair-build cost; see SwEncoder::SwFecGauge. Same sid
+  // clamping as add_frame.
   SwEncoder::SwFecGauge take_fec_gauge(int stream_id);
 
  private:
@@ -161,9 +140,8 @@ class UepEncoder {
     bool has_activity = false;
     const UepSourceTap* tap = nullptr;  // SPIKE (fec-nack): UepEncoder::tap_ or null
 
-    Layer(const UepLayerCfg& cfg, uint8_t sid, uint32_t initial_seq,
-          FecWorker* worker)
-        : sw(cfg.fec, initial_seq, worker),
+    Layer(const UepLayerCfg& cfg, uint8_t sid, uint32_t initial_seq)
+        : sw(cfg.fec, initial_seq),
           packer(static_cast<int>(sw::kSwHeaderLen) + cfg.fec.symbol_size,
                  cfg.blocks_per_body, sid),
           sid(sid),
@@ -177,10 +155,8 @@ class UepEncoder {
   static SwEnvSink env_sink(Layer& layer, const UepBodySink& sink);
   UepSourceTap tap_;  // SPIKE (fec-nack)
   static void emit_flush(Layer& layer, const UepBodySink& sink);
-  // Flush tail: sliding-window flush (+ the joining finish() when join is
-  // set — flush_all only; poll() runs on the hot loop and must not wait)
-  // then the SBI packer flush.
-  void drain_layer(Layer& layer, std::vector<UepBody>& out, bool join);
+  // Flush tail: encoder flush, then the SBI packer flush.
+  void drain_layer(Layer& layer, std::vector<UepBody>& out);
 
   std::array<Layer, 2> layers_;
   // SPIKE length scan: packet (symbol) sizes [lo, hi] stepped by frame number.
