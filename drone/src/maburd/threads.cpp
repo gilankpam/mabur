@@ -9,6 +9,7 @@
 #include <dirent.h>
 #include <pthread.h>
 #include <sched.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -95,6 +96,14 @@ void pin_self_to(int cpu) {
     std::fprintf(stderr, "maburd: affinity pin to cpu%d failed\n", cpu);
 #else
   (void)cpu;
+#endif
+}
+
+void set_self_nice(int nice) {
+#if defined(__linux__)
+  if (setpriority(PRIO_PROCESS, 0, nice) != 0) std::perror("maburd: setpriority failed");
+#else
+  (void)nice;
 #endif
 }
 

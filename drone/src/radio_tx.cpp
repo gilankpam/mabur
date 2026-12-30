@@ -59,8 +59,11 @@ void write_dot11_header(uint8_t* out, uint16_t seq) {
 
 }  // namespace
 
-RadioTx::RadioTx(FrameSink& sink) : sink_(sink) {
-  cache_.store(std::make_shared<Cache>());
+RadioTx::RadioTx(FrameSink& sink) : sink_(sink) {}
+
+std::shared_ptr<RadioTx::Cache> RadioTx::load_cache() {
+  std::lock_guard<std::mutex> l(cache_mu_);
+  return cache_;
 }
 
 void RadioTx::set_ladder(const std::array<rc::LayerTxSpec, 2>& ladder,
@@ -77,10 +80,11 @@ void RadioTx::set_ladder(const std::array<rc::LayerTxSpec, 2>& ladder,
     pm.no_agg = true;
     next->layers[2].radiotap = devourer::build_stream_radiotap(pm);
   }
-  // Single atomic swap: the whole radiotap table changes together, so
+  // Single swap: the whole radiotap table changes together, so
   // send_body() (hot thread) can never observe a torn mix of old and new
   // layer entries.
-  cache_.store(next);
+  std::lock_guard<std::mutex> l(cache_mu_);
+  cache_.swap(next);
 }
 
 bool RadioTx::build_frame(const Cache& cache, uint8_t stream_id,
@@ -115,7 +119,7 @@ bool RadioTx::build_frame(const Cache& cache, uint8_t stream_id,
 }
 
 bool RadioTx::send_body(uint8_t stream_id, const uint8_t* body, size_t len) {
-  auto cache = cache_.load();
+  auto cache = load_cache();
   if (!build_frame(*cache, stream_id, body, len, scratch_)) return false;
 
   bool ok = sink_.send(scratch_.data(), scratch_.size());
@@ -129,7 +133,7 @@ bool RadioTx::send_body(uint8_t stream_id, const uint8_t* body, size_t len) {
 
 size_t RadioTx::send_bodies(const std::vector<UepBody>& bodies) {
   if (bodies.empty()) return 0;
-  auto cache = cache_.load();
+  auto cache = load_cache();
   if (pool_.size() < bodies.size()) pool_.resize(bodies.size());
 
   std::vector<FrameSink::View> views;

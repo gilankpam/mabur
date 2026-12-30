@@ -40,13 +40,15 @@ using namespace mabur;
 // arriving readers. The one writer is RealActuator::retune, which runs on the
 // AGENT thread -- a starved writer there stalls the whole tick (RCF drain,
 // telemetry, the ladder), so the retune must not be allowed to queue behind
-// an unbounded reader stream. Every shared-taker spins on this flag first, so
+// an unbounded reader stream. Every shared-taker waits on this flag first, so
 // once retune raises it no NEW reader enters and the writer gets in after at
-// most the readers already inside. The spin is yield-only and the window is
-// the ~7 ms of a single FastRetune, once per channel move.
+// most the readers already inside. The wait sleeps, never yields: the TX
+// writer outranks the retuning thread on the core they share, and spinning
+// would take the time that thread needs to finish and lower the flag.
 inline void await_retune_gate(const std::atomic<bool>* waiting) {
   if (!waiting) return;
-  while (waiting->load(std::memory_order_acquire)) std::this_thread::yield();
+  while (waiting->load(std::memory_order_acquire))
+    std::this_thread::sleep_for(std::chrono::microseconds(200));
 }
 
 // Wraps IRtlRadio::send_packet with a mutex — shared between the hot

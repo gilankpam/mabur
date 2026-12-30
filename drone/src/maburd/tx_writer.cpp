@@ -175,6 +175,7 @@ struct DeviceCapacityCtl : CalSweep::CapacityCtl {
 // thread), so on_cmd/on_apply/on_abort/pump never run off this thread.
 void tx_writer_loop(RealMode& m) {
   name_thread("mbr-txw");
+  if (two_core_target()) set_self_nice(kTxWriterNice);
   std::vector<UepBody> batch;
   // Calibration flies radio.ldpc as the link flies it now. A RADIO_LDPC
   // set (refused while a run is open) may have moved it since boot, so the
