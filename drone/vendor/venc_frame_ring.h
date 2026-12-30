@@ -299,11 +299,13 @@ static inline int venc_frame_ring_write(venc_frame_ring_t *r,
 
 /* ── Read (consumer) ─────────────────────────────────────────────────── */
 
-static inline int venc_frame_ring_read(venc_frame_ring_t *r,
-	void *buf, uint32_t buf_size, uint32_t *out_len)
+/* In-place read: the oldest unread frame, left in its slot. The producer
+ * cannot reuse the slot until venc_frame_ring_release(), so the bytes stay
+ * valid (and may be written) until then. -1 when the ring is empty. */
+static inline int venc_frame_ring_peek(venc_frame_ring_t *r,
+	uint8_t **data, uint32_t *out_len)
 {
 	uint64_t rd, w;
-	uint32_t idx, len;
 	venc_frame_ring_slot_t *slot;
 
 	if (!r || !r->hdr)
@@ -315,38 +317,62 @@ static inline int venc_frame_ring_read(venc_frame_ring_t *r,
 	if (rd >= w)
 		return -1;
 
-	idx = (uint32_t)(rd & (r->hdr->slot_count - 1));
-	slot = venc_frame_ring_slot_at(r, idx);
-	len = slot->length;
+	slot = venc_frame_ring_slot_at(r,
+		(uint32_t)(rd & (r->hdr->slot_count - 1)));
 
-	if (len > r->slot_data_size) {
+	if (slot->length > r->slot_data_size) {
 		__atomic_fetch_add(&r->stats.bad_slot_drops, 1, __ATOMIC_RELAXED);
 		__atomic_store_n(&r->hdr->read_idx, rd + 1, __ATOMIC_RELEASE);
 		return -1;
 	}
 
-	if (len > buf_size) {
-		__atomic_fetch_add(&r->stats.oversize_drops, 1, __ATOMIC_RELAXED);
-		__atomic_store_n(&r->hdr->read_idx, rd + 1, __ATOMIC_RELEASE);
-		return -1;
-	}
-
-	memcpy(buf, slot->data, len);
-	if (out_len) *out_len = len;
-
-	__atomic_store_n(&r->hdr->read_idx, rd + 1, __ATOMIC_RELEASE);
-	__atomic_fetch_add(&r->stats.reads, 1, __ATOMIC_RELAXED);
+	*data = slot->data;
+	*out_len = slot->length;
 	return 0;
 }
 
-static inline int venc_frame_ring_read_wait(venc_frame_ring_t *r,
-	void *buf, uint32_t buf_size, uint32_t *out_len, int timeout_ms)
+/* Gives the peeked frame's slot back to the producer. */
+static inline void venc_frame_ring_release(venc_frame_ring_t *r)
+{
+	uint64_t rd = __atomic_load_n(&r->hdr->read_idx, __ATOMIC_RELAXED);
+
+	__atomic_store_n(&r->hdr->read_idx, rd + 1, __ATOMIC_RELEASE);
+	__atomic_fetch_add(&r->stats.reads, 1, __ATOMIC_RELAXED);
+}
+
+static inline int venc_frame_ring_read(venc_frame_ring_t *r,
+	void *buf, uint32_t buf_size, uint32_t *out_len)
+{
+	uint8_t *data;
+	uint32_t len;
+
+	if (venc_frame_ring_peek(r, &data, &len) != 0)
+		return -1;
+
+	if (len > buf_size) {
+		__atomic_fetch_add(&r->stats.oversize_drops, 1, __ATOMIC_RELAXED);
+		__atomic_store_n(&r->hdr->read_idx,
+			__atomic_load_n(&r->hdr->read_idx, __ATOMIC_RELAXED) + 1,
+			__ATOMIC_RELEASE);
+		return -1;
+	}
+
+	memcpy(buf, data, len);
+	if (out_len) *out_len = len;
+	venc_frame_ring_release(r);
+	return 0;
+}
+
+/* venc_frame_ring_peek, waiting for a frame: timeout_ms <= 0 waits for
+ * ever, otherwise one wait of at most timeout_ms. */
+static inline int venc_frame_ring_peek_wait(venc_frame_ring_t *r,
+	uint8_t **data, uint32_t *out_len, int timeout_ms)
 {
 	if (!r || !r->hdr)
 		return -1;
 
 	for (;;) {
-		if (venc_frame_ring_read(r, buf, buf_size, out_len) == 0)
+		if (venc_frame_ring_peek(r, data, out_len) == 0)
 			return 0;
 
 #ifdef __linux__
@@ -355,7 +381,7 @@ static inline int venc_frame_ring_read_wait(venc_frame_ring_t *r,
 		__atomic_store_n(&r->hdr->consumer_waiting, 1,
 			__ATOMIC_RELEASE);
 
-		if (venc_frame_ring_read(r, buf, buf_size, out_len) == 0) {
+		if (venc_frame_ring_peek(r, data, out_len) == 0) {
 			__atomic_store_n(&r->hdr->consumer_waiting, 0,
 				__ATOMIC_RELEASE);
 			return 0;
@@ -377,9 +403,25 @@ static inline int venc_frame_ring_read_wait(venc_frame_ring_t *r,
 #else
 		usleep(1000);
 #endif
-		if (venc_frame_ring_read(r, buf, buf_size, out_len) == 0)
+		if (venc_frame_ring_peek(r, data, out_len) == 0)
 			return 0;
 
+		if (timeout_ms > 0)
+			return -1;
+	}
+}
+
+static inline int venc_frame_ring_read_wait(venc_frame_ring_t *r,
+	void *buf, uint32_t buf_size, uint32_t *out_len, int timeout_ms)
+{
+	uint8_t *data;
+	uint32_t len;
+
+	for (;;) {
+		if (venc_frame_ring_peek_wait(r, &data, &len, timeout_ms) != 0)
+			return -1;
+		if (venc_frame_ring_read(r, buf, buf_size, out_len) == 0)
+			return 0;
 		if (timeout_ms > 0)
 			return -1;
 	}

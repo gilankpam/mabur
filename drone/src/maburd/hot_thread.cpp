@@ -41,7 +41,6 @@ void hot_loop(RealMode& m) {
   pipe.set_slice_geometry(
       venc_cfg_ctb64_rows(static_cast<uint16_t>(m.cfg.venc.core.height)),
       venc_cfg_slice_rows(static_cast<uint16_t>(m.cfg.venc.core.height), m.cfg.venc.core.slices));
-  std::vector<uint8_t> fbuf(VENC_FRAME_META_SIZE + 512 * 1024);
   uint64_t last_reattach = 0;
   uint64_t last_ring_stats_ms = 0;
   bool vanish_boot_zeroed = false;  // first link-establish zeroes counters
@@ -140,7 +139,10 @@ void hot_loop(RealMode& m) {
     // here; the ring's own depth (default a handful of slots) is the backlog
     // buffer.
     VencFrameMeta meta{};
-    int n = fsrc.read(fbuf.data(), fbuf.size(), 5, &meta);
+    // The frame is used where the encoder left it, in the ring's slot,
+    // and the slot is given back once its packets are built.
+    uint8_t* frame = nullptr;
+    int n = fsrc.peek(&frame, 5, &meta);
     const uint64_t t_read_us = now_steady_us();
     if (n > 0) {
       // A parameter set rebuilt the pipeline: frames from here on carry
@@ -199,7 +201,7 @@ void hot_loop(RealMode& m) {
           backlog_us >= static_cast<uint32_t>(m.cfg.air_clock.shed_ms) * 1000u);
       bool first = true;
       uint8_t au_sid = 0;
-      pipe.encode(uep, fbuf.data(), static_cast<size_t>(n), meta, now,
+      pipe.encode(uep, frame, static_cast<size_t>(n), meta, now,
                   [&](UepBody&& b) {
                     au_sid = b.stream_id;
                     const uint64_t s_us = now_steady_us();
@@ -248,6 +250,7 @@ void hot_loop(RealMode& m) {
       }
       m.enc_frames_total.fetch_add(1, std::memory_order_relaxed);
       m.enc_bytes_total.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+      fsrc.release();
     }
     // Ring-pressure observability (a future input for a drain-feedback
     // policy): one stderr line every 5 s.

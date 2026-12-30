@@ -30,6 +30,37 @@ TEST(reads_frame_with_meta) {
   venc_frame_ring_destroy(prod);
 }
 
+TEST(peeked_frame_stays_in_its_slot_until_released) {
+  // Two slots: the producer can fill the second while the first is held,
+  // and then has nowhere to write until the consumer releases.
+  venc_frame_ring_t* prod = venc_frame_ring_create(kName, 2, 64 * 1024);
+  REQUIRE(prod != nullptr);
+  FrameSource src(kName, 10);
+  VencFrameMeta meta{}, got{};
+  std::vector<uint8_t> a(3000, 0xA1), b(3000, 0xB2), c(3000, 0xC3);
+  meta.pts = 1;
+  REQUIRE(venc_frame_ring_write(prod, &meta, a.data(), 3000) == 0);
+  uint8_t* frame = nullptr;
+  REQUIRE(src.peek(&frame, 200, &got) == 3000);
+  CHECK(got.pts == 1u);
+  meta.pts = 2;
+  REQUIRE(venc_frame_ring_write(prod, &meta, b.data(), 3000) == 0);
+  CHECK(venc_frame_ring_write(prod, &meta, c.data(), 3000) != 0);  // ring full
+  CHECK(std::vector<uint8_t>(frame + VENC_FRAME_META_SIZE,
+                             frame + VENC_FRAME_META_SIZE + 3000) == a);
+  frame[0] = 0x55;  // the consumer may write into the slot it holds
+  src.release();
+  REQUIRE(venc_frame_ring_write(prod, &meta, c.data(), 3000) == 0);
+  REQUIRE(src.peek(&frame, 200, &got) == 3000);
+  CHECK(got.pts == 2u);
+  CHECK(frame[VENC_FRAME_META_SIZE] == 0xB2);
+  src.release();
+  std::vector<uint8_t> buf(VENC_FRAME_META_SIZE + 64 * 1024);
+  REQUIRE(src.read(buf.data(), buf.size(), 200, &got) == 3000);  // the copying read still works
+  CHECK(buf[VENC_FRAME_META_SIZE] == 0xC3);
+  venc_frame_ring_destroy(prod);
+}
+
 TEST(timeout_returns_zero) {
   venc_frame_ring_t* prod = venc_frame_ring_create(kName, 16, 64 * 1024);
   REQUIRE(prod != nullptr);

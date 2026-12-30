@@ -42,6 +42,13 @@ class FrameSource {
   // Handles attach/reattach internally; never throws.
   int read(uint8_t* buf, size_t buf_size, int timeout_ms, VencFrameMeta* meta);
 
+  // read() without the copy: *frame points at the frame (meta + payload) in
+  // the ring's slot, readable and writable until release(). The producer
+  // cannot reuse the slot before then, so every positive return is paired
+  // with one release().
+  int peek(uint8_t** frame, int timeout_ms, VencFrameMeta* meta);
+  void release();
+
   bool attached() const;
   uint64_t reattach_count() const;
 
