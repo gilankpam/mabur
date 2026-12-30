@@ -124,7 +124,7 @@ class RxPipeline {
     }
     mabur::sw::SwHeader h;
     ++c_.sub_blocks;
-    if (!mabur::sw::verify(body, len, &h)) {
+    if (!crc_ok || !mabur::sw::verify(body, len, &h)) {
       ++c_.sub_crc_fail;
       return;
     }

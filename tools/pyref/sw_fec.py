@@ -9,45 +9,32 @@ import struct
 M64 = (1 << 64) - 1
 SW_MAGIC = 0xF5C1
 # magic, q_ms, enc_us, air_ms, crc, sid, flags, symbol_size, seq, window_len, repair_key
-SW_HDR = struct.Struct("<HHHHHBBHIBI")
-SW_HDR_LEN = 23
-SW_CRC_OFF, SW_CRC_FROM = 8, 10   # crc16_ccitt over byte 10 to the symbol's end
+SW_HDR = struct.Struct("<HHHHBBHIBI")
+SW_HDR_LEN = 21
 FLAG_REPAIR = 0x01
 FLAG_FRAME = 0x02    # a frame's packet: window_len = its source count, key = frame_no<<16 | idx<<8 | r
 RETX_MARK = 0x80
 STREAM_ID_MASK = 0x7F
 
 
-def crc16_ccitt(data, crc=0xFFFF):
-    for b in data:
-        crc ^= b << 8
-        for _ in range(8):
-            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
-    return crc
-
-
 def pack(sid, flags, seq, wl, key, sym):
-    """One packet: header (durations zero) + symbol, sealed."""
-    pkt = bytearray(SW_HDR.pack(SW_MAGIC, 0, 0, 0, 0, sid, flags, len(sym), seq, wl, key) + bytes(sym))
-    struct.pack_into("<H", pkt, SW_CRC_OFF, crc16_ccitt(pkt[SW_CRC_FROM:]))
-    return bytes(pkt)
+    """One packet: header (durations zero) + symbol."""
+    return SW_HDR.pack(SW_MAGIC, 0, 0, 0, sid, flags, len(sym), seq, wl, key) + bytes(sym)
 
 
 def peek_sid(body):
     """Stream id (low 7 bits), or None on a short or bad-magic header."""
     if len(body) < SW_HDR_LEN or struct.unpack_from("<H", body)[0] != SW_MAGIC:
         return None
-    return body[10] & STREAM_ID_MASK
+    return body[8] & STREAM_ID_MASK
 
 
 def verify(body):
-    """The packet (trailing bytes cut) if it is whole and its checksum holds, else None."""
+    """The packet (trailing bytes cut) if it is whole, else None. Does not detect damage."""
     if peek_sid(body) is None:
         return None
-    n = SW_HDR_LEN + struct.unpack_from("<H", body, 12)[0]
+    n = SW_HDR_LEN + struct.unpack_from("<H", body, 10)[0]
     if n == SW_HDR_LEN or len(body) < n:
-        return None
-    if struct.unpack_from("<H", body, SW_CRC_OFF)[0] != crc16_ccitt(body[SW_CRC_FROM:n]):
         return None
     return bytes(body[:n])
 
@@ -271,7 +258,7 @@ class SwDecoder:
         out = []
         if len(env) < SW_HDR_LEN:
             return out
-        magic, _q, _e, _a, _crc, _sid, flags, ss, seq, wl, key = SW_HDR.unpack_from(env)
+        magic, _q, _e, _a, _sid, flags, ss, seq, wl, key = SW_HDR.unpack_from(env)
         # A symbol may be cut short on the wire: the bytes left out are zero.
         if magic != SW_MAGIC or not 0 < ss <= self.ss or len(env) != SW_HDR_LEN + ss:
             return out

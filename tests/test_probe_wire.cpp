@@ -30,13 +30,6 @@ TEST(probe_header_round_trips) {
   CHECK(parse_probe_body(b.data(), b.size(), kPayload, &rx));
 }
 
-TEST(corrupt_body_is_unparseable) {
-  auto b = build_probe_body(ProbeHdr{7, 0x03, 1}, kPayload);
-  b[sw::kSwHeaderLen + 300] ^= 0x55;  // a fill byte
-  ProbeRx rx;
-  CHECK(!parse_probe_body(b.data(), b.size(), kPayload, &rx));
-}
-
 TEST(fill_is_deterministic_per_seq) {
   auto a = build_probe_body(ProbeHdr{9, 1, 1}, kPayload);
   auto b = build_probe_body(ProbeHdr{9, 1, 1}, kPayload);
@@ -58,8 +51,7 @@ TEST(short_or_wrong_stream_body_rejected) {
   CHECK(!parse_probe_body(junk.data(), junk.size(), kPayload, &rx));
   // A whole packet of another stream.
   auto b = build_probe_body(ProbeHdr{7, 0x03, 1}, kPayload);
-  b[10] = 1;
-  sw::seal(b.data(), b.size());
+  b[8] = 1;
   CHECK(!parse_probe_body(b.data(), b.size(), kPayload, &rx));
 }
 

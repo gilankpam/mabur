@@ -44,32 +44,30 @@ TEST(header_rejects_garbage) {
   CHECK(!sw::parse_header(buf.data(), sw::kSwHeaderLen - 1, &g));  // short
   auto bad_magic = buf; bad_magic[0] ^= 0xFF;
   CHECK(!sw::parse_header(bad_magic.data(), bad_magic.size(), &g));
-  auto bad_flags = buf; bad_flags[11] = 0x81;               // unknown flag bit
+  auto bad_flags = buf; bad_flags[9] = 0x81;               // unknown flag bit
   CHECK(!sw::parse_header(bad_flags.data(), bad_flags.size(), &g));
-  auto zero_wl = buf; zero_wl[18] = 0;                      // repair with wl 0
+  auto zero_wl = buf; zero_wl[16] = 0;                      // repair with wl 0
   CHECK(!sw::parse_header(zero_wl.data(), zero_wl.size(), &g));
   // source with nonzero repair fields
   sw::SwHeader s; s.repair = false; s.symbol_size = 64; s.seq = 1;
   s.window_len = 0; s.repair_key = 0;
   std::vector<uint8_t> sb; sw::pack_header(sb, s);
-  auto src_wl = sb; src_wl[18] = 1;
+  auto src_wl = sb; src_wl[16] = 1;
   CHECK(!sw::parse_header(src_wl.data(), src_wl.size(), &g));
-  // source header with window_len==0 but repair_key!=0 (bytes 19-22) must
+  // source header with window_len==0 but repair_key!=0 (bytes 17-20) must
   // also fail — a source must carry a fully-zeroed repair_key, not just a
   // zero window_len.
-  auto src_key = sb; src_key[19] = 0xEF;
+  auto src_key = sb; src_key[17] = 0xEF;
   CHECK(!sw::parse_header(src_key.data(), src_key.size(), &g));
 }
 
-TEST(seal_and_verify) {
+TEST(verify_wants_a_whole_packet) {
   sw::SwHeader h;
   h.sid = 1; h.symbol_size = 40; h.seq = 77;
   std::vector<uint8_t> pkt;
   sw::pack_header(pkt, h);
   for (int i = 0; i < 40; ++i) pkt.push_back(static_cast<uint8_t>(i * 7 + 1));
   sw::SwHeader g;
-  CHECK(!sw::verify(pkt.data(), pkt.size(), &g));  // not sealed yet
-  sw::seal(pkt.data(), pkt.size());
   REQUIRE(sw::verify(pkt.data(), pkt.size(), &g));
   CHECK(g.sid == 1);
   CHECK(!g.retx);
@@ -77,15 +75,12 @@ TEST(seal_and_verify) {
   CHECK(g.seq == 77);
   CHECK(sw::peek_sid(pkt.data(), pkt.size()) == 1);
 
-  auto bad_sym = pkt; bad_sym[sw::kSwHeaderLen + 5] ^= 0x01;
-  CHECK(!sw::verify(bad_sym.data(), bad_sym.size(), &g));
-  for (size_t off = 10; off < sw::kSwHeaderLen; ++off) {
-    auto bad_hdr = pkt; bad_hdr[off] ^= 0x04;
-    CHECK(!sw::verify(bad_hdr.data(), bad_hdr.size(), &g));
-  }
   CHECK(!sw::verify(pkt.data(), pkt.size() - 1, &g));  // cut short
+  sw::SwHeader e;  // a header with no symbol is not a packet
+  std::vector<uint8_t> empty;
+  sw::pack_header(empty, e);
+  CHECK(!sw::verify(empty.data(), empty.size(), &g));
 
-  // The durations are stamped after sealing.
   auto stamped = pkt;
   sw::set_q_ms(stamped.data(), stamped.size(), 12);
   sw::set_enc_us(stamped.data(), stamped.size(), 3456);

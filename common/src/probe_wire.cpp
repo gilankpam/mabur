@@ -48,7 +48,6 @@ std::vector<uint8_t> build_probe_body(const ProbeHdr& h, int payload_len) {
   uint64_t rng = h.seq;
   for (int k = static_cast<int>(kProbeHdrLen); k < payload_len; ++k)
     payload[k] = static_cast<uint8_t>(splitmix64(rng));
-  sw::seal(out.data(), out.size());
   return out;
 }
 

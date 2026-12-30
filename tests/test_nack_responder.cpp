@@ -21,7 +21,6 @@ static std::vector<uint8_t> env_of(uint32_t seq) {
   std::vector<uint8_t> e;
   sw::pack_header(e, h);
   e.resize(kEnv, 0xA5);
-  sw::seal(e.data(), e.size());
   return e;
 }
 

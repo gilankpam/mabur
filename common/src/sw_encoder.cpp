@@ -119,7 +119,6 @@ void SwEncoder::seal_current(const SwEnvSink& sink) {
     h.repair_key = sw::frame_key(frame_no_, static_cast<uint8_t>(frame_seals_), frame_r_);
   }
   sw::pack_header(env, h);
-  sw::seal(env, sw::kSwHeaderLen + fs_);
   sink(env, sw::kSwHeaderLen + fs_);
 
   next_slot_ = (next_slot_ + 1) % slots_;
@@ -178,7 +177,6 @@ std::vector<uint8_t> SwEncoder::build_repair(uint32_t repair_key,
     rows[i] = sym_at((start_slot + static_cast<size_t>(i)) % slots_);
   gf::lincomb_rows(env.data() + off, rows, coeffs, window_len, span);
   env.resize(off + ss);
-  sw::seal(env.data(), env.size());
   return env;
 }
 
@@ -230,7 +228,6 @@ void SwEncoder::emit_frame_repairs(size_t k, const SwEnvSink& sink) {
   rs::encode(rows, static_cast<int>(wl), outs, static_cast<int>(k), span);
   for (size_t j = 0; j < k; ++j) {
     uint8_t* env = outs[j] - sw::kSwHeaderLen;
-    sw::seal(env, sw::kSwHeaderLen + fs_);
     sink(env, sw::kSwHeaderLen + fs_);
   }
   repairs_out_ += k;

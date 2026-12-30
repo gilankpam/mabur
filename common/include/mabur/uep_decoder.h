@@ -60,12 +60,9 @@ class UepDecoder {
   // abandoned_stale > 0 on the bench is expected, not a bug.
   void mark_transition(int sid, uint8_t new_mcs, uint64_t now_ms);
 
-  // body_crc_ok: the 802.11 FCS verdict for this body. Corrupt bodies are
-  // still decoded (per-sub-block CRC salvage is the whole point), but the
-  // SBI header's q_ms/enc_us bytes sit OUTSIDE those CRCs, so from a
-  // corrupt body they are untrustworthy and degrade to 0 = unknown — the
-  // latency accounting's snap-down anchor consumes them and one corrupt
-  // duration must never drag its floor.
+  // body_crc_ok: the 802.11 FCS verdict for this body. A packet has no
+  // checksum of its own, so a body the radio flagged is counted
+  // (bodies_corrupt) and not decoded.
   std::vector<DecodedFrag> add_body(const uint8_t* body, size_t len,
                                     uint64_t now_ms,
                                     uint8_t rx_mcs = kMcsUnknown,
@@ -112,15 +109,11 @@ class UepDecoder {
     // ArrivalTracker: arrival-time pre-FEC accounting.
     uint64_t arr_expected = 0, arr_arrived = 0, arr_expected_stale = 0,
              arr_arrived_stale = 0, arr_late = 0;
-    // FCS-corrupt bodies the radio still delivered (rx.keep_corrupted)
-    // and the sub-blocks of those bodies whose own CRC16 passed
-    // and were fed to the decoder -- what salvage actually recovered.
-    // subblocks_failed above counts the misses from any body.
+    // Bodies the radio delivered with a failed frame check: counted, never
+    // decoded. subblocks_failed above counts clean bodies that do not parse.
+    // subblocks_salvaged and arr_salvage_only stay zero: nothing is taken
+    // out of a damaged body.
     uint64_t bodies_corrupt = 0, subblocks_salvaged = 0;
-    // Of those salvaged sub-blocks, the seqs no clean copy ever delivered
-    // inside the arrival guard: the measured value of salvage.
-    // subblocks_salvaged is its upper bound -- the other card's clean copy
-    // shadows most of it (docs/findings/2026-09-09-sbi-salvage-flights.md).
     uint64_t arr_salvage_only = 0;
     // Symbols first made known by a NACK retransmit body (fec-nack,
     // SwDecoder::syms_retx): neither delivered nor recovered.

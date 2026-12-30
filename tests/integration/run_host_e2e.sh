@@ -79,7 +79,7 @@ with open(sys.argv[1], "rb") as f:
 def sid_mcs(fr):
     (rl,) = struct.unpack_from("<H", fr, 2)
     body = fr[rl + 26:]
-    sid = body[10] if len(body) > 10 and body[:2] == b"\xc1\xf5" else -1
+    sid = body[8] if len(body) > 8 and body[:2] == b"\xc1\xf5" else -1
     return sid, fr[12]
 seq = [sid_mcs(fr) for fr in frames]
 assert 5 not in {s for s, _ in seq}, "sid-5 probe body emitted with probe_profile 0xFF"
@@ -112,7 +112,7 @@ with open(sys.argv[1], "rb") as f:
 def sid_mcs(fr):
     (rl,) = struct.unpack_from("<H", fr, 2)
     body = fr[rl + 26:]
-    sid = body[10] if len(body) > 10 and body[:2] == b"\xc1\xf5" else -1
+    sid = body[8] if len(body) > 8 and body[:2] == b"\xc1\xf5" else -1
     return sid, fr[12]
 seq = [sid_mcs(fr) for fr in frames]
 # Probe per AU: every video AU's burst -- sid 0 (base) and

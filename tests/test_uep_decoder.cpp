@@ -216,71 +216,24 @@ TEST(decoded_frag_carries_body_time_and_wire_durations) {
   }
 }
 
-TEST(fcs_corrupt_body_zeroes_wire_durations) {
-  // q_ms/enc_us sit OUTSIDE the packet's checksum, and FCS-corrupt bodies
-  // are processed by design -- so a corrupt body's duration
-  // fields are untrustworthy and must degrade to 0 = unknown. body_mono_us
-  // is the GS's own stamp and stays valid regardless.
+TEST(fcs_corrupt_body_is_counted_and_not_decoded) {
+  // A packet has no checksum of its own: a body the radio flagged is
+  // counted and dropped, whatever its bytes say.
   auto bodies = encode_fixture_bodies();
   REQUIRE(!bodies.empty());
-  auto& b = bodies.front();
-  sw::set_q_ms(b.body.data(), b.body.size(), 33);
-  sw::set_enc_us(b.body.data(), b.body.size(), 44);
-  sw::set_air_ms(b.body.data(), b.body.size(), 55);
-
-  UepDecoder dec(vec_layers());
-  auto frags = dec.add_body(b.body.data(), b.body.size(), /*now_ms=*/0,
-                            UepDecoder::kMcsUnknown, /*body_mono_us=*/424242,
-                            /*body_crc_ok=*/false);
-  REQUIRE(!frags.empty());
-  for (auto& f : frags) {
-    CHECK(f.body_mono_us == 424242);
-    CHECK(f.q_ms == 0);
-    CHECK(f.enc_us == 0);
-    CHECK(f.air_ms == 0);
-  }
-}
-
-TEST(fcs_corrupt_body_counts_corrupt_and_salvaged_packets) {
-  // A body the radio flagged FCS-corrupt increments bodies_corrupt. Its
-  // packet is salvaged when the packet's own checksum still holds (the
-  // damage was outside it), and failed when it does not.
-  auto bodies = encode_fixture_bodies();
-  REQUIRE(!bodies.empty());
-  auto b = bodies.front();
-  REQUIRE(b.body.size() > sw::kSwHeaderLen + 8);
-  b.body[sw::kSwHeaderLen + 5] ^= 0x5A;
-
+  const auto& b = bodies.front();
   UepDecoder dec(vec_layers());
   CHECK(dec.add_body(b.body.data(), b.body.size(), /*now_ms=*/0,
                      UepDecoder::kMcsUnknown, /*body_mono_us=*/0,
                      /*body_crc_ok=*/false).empty());
-  auto st = dec.stats(0);
+  auto st = dec.stats(b.stream_id);
   CHECK(st.bodies == 1);
   CHECK(st.bodies_corrupt == 1);
-  CHECK(st.subblocks_failed == 1);
-  CHECK(st.subblocks_salvaged == 0);
-
-  // Damage in the duration bytes only: the packet still verifies.
-  auto d = bodies.front();
-  d.body[3] ^= 0x5A;
-  UepDecoder dec1(vec_layers());
-  CHECK(!dec1.add_body(d.body.data(), d.body.size(), 0, UepDecoder::kMcsUnknown, 0,
-                       /*body_crc_ok=*/false).empty());
-  auto st1 = dec1.stats(0);
-  CHECK(st1.bodies_corrupt == 1);
-  CHECK(st1.subblocks_failed == 0);
-  CHECK(st1.subblocks_salvaged == 1);
-
-  // A body the radio called clean is never corrupt or salvaged, even when
-  // its packet fails its own checksum.
-  UepDecoder dec2(vec_layers());
-  dec2.add_body(b.body.data(), b.body.size(), 0, UepDecoder::kMcsUnknown, 0,
-                /*body_crc_ok=*/true);
-  auto st2 = dec2.stats(0);
-  CHECK(st2.bodies_corrupt == 0);
-  CHECK(st2.subblocks_failed == 1);
-  CHECK(st2.subblocks_salvaged == 0);
+  CHECK(st.symbols_in == 0);
+  // The same bytes from a card that heard them clean are decoded.
+  CHECK(!dec.add_body(b.body.data(), b.body.size(), 0, UepDecoder::kMcsUnknown, 0,
+                      /*body_crc_ok=*/true).empty());
+  CHECK(dec.stats(b.stream_id).bodies_corrupt == 1);
 }
 
 // Attribution harness: run frames through UepEncoder -> UepDecoder with a
@@ -580,49 +533,6 @@ TEST(layer_stats_arr_stale_split_follows_transition) {
 }
 
 MTEST_MAIN
-
-TEST(salvage_only_books_seqs_no_clean_copy_ever_delivered) {
-  // arr_salvage_only: of the packets salvaged out of FCS-corrupt bodies,
-  // how many carried a seq that NO clean copy (other card, retry) ever
-  // delivered inside the arrival guard. Only a SOURCE can be salvage-only:
-  // a salvaged repair carries no seq of its own for the arrival tracker.
-  auto bodies = encode_fixture_bodies();
-  size_t pick = bodies.size();
-  for (size_t i = 0; i < bodies.size(); ++i) {
-    sw::SwHeader h;
-    if (sw::parse_header(bodies[i].body.data(), bodies[i].body.size(), &h) && h.sid == 0 &&
-        !h.repair) { pick = i; break; }
-  }
-  REQUIRE(pick < bodies.size());
-  REQUIRE(bodies.size() > pick + 12);  // long enough after it to settle
-
-  // Single card: the FCS-corrupt body is the only copy. Its source settles
-  // as salvage-only once the stream runs past the guard.
-  UepDecoder dec(vec_layers());
-  for (size_t i = 0; i < bodies.size(); ++i)
-    dec.add_body(bodies[i].body.data(), bodies[i].body.size(), 0,
-                 UepDecoder::kMcsUnknown, 0, /*body_crc_ok=*/i != pick);
-  auto st = dec.stats(0);
-  REQUIRE(st.arr_expected >= 4);
-  CHECK(st.bodies_corrupt == 1);
-  CHECK(st.subblocks_failed == 0);
-  CHECK(st.subblocks_salvaged == 1);
-  CHECK(st.arr_salvage_only == 1);
-
-  // Second card delivers the same body clean right after: nothing was
-  // salvage-only, even though the corrupt copy came first.
-  UepDecoder dec2(vec_layers());
-  for (size_t i = 0; i < bodies.size(); ++i) {
-    if (i == pick)
-      dec2.add_body(bodies[i].body.data(), bodies[i].body.size(), 0, UepDecoder::kMcsUnknown,
-                    0, false);
-    dec2.add_body(bodies[i].body.data(), bodies[i].body.size(), 0,
-                  UepDecoder::kMcsUnknown, 0, true);
-  }
-  auto st2 = dec2.stats(0);
-  CHECK(st2.subblocks_salvaged == 1);
-  CHECK(st2.arr_salvage_only == 0);
-}
 
 TEST(arrival_guard_is_plumbed_from_the_constructor) {
   // The argument sizes the ArrivalTracker guard; 0 keeps the code default.

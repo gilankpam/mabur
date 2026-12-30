@@ -44,6 +44,10 @@ std::vector<DecodedFrag> UepDecoder::add_body(const uint8_t* body, size_t len,
   }
   Layer& L = layers_[static_cast<size_t>(sid)];
   ++L.bodies;
+  if (!body_crc_ok) {
+    ++L.bodies_corrupt;
+    return {};
+  }
   SwBoundary hint = SwBoundary::kNone;
   if (L.bnd_armed) {
     if (now_ms > L.bnd_arm_ms && now_ms - L.bnd_arm_ms > kBoundaryExpiryMs) {
@@ -65,10 +69,6 @@ std::vector<DecodedFrag> UepDecoder::add_body(const uint8_t* body, size_t len,
       L.bnd_close_ms = static_cast<double>(now_ms - L.bnd_arm_ms);
   }
   if (!ok) ++L.subblocks_failed;
-  if (!body_crc_ok) {
-    ++L.bodies_corrupt;
-    if (ok) ++L.subblocks_salvaged;
-  }
   std::vector<DecodedFrag> out;
   const bool retx = h.retx;
   if (ok) {
@@ -78,12 +78,8 @@ std::vector<DecodedFrag> UepDecoder::add_body(const uint8_t* body, size_t len,
     for (size_t k = 0; k < pkts.size(); ++k) {
       const auto& pkt = pkts[k];
       if (pkt.size() < Fragmenter::kHdrLen) continue;
-      // The durations are outside the packet's checksum: only an FCS-clean
-      // body may vouch for them (0 = unknown downstream, header comment).
       out.push_back(DecodedFrag{static_cast<uint8_t>(sid), pkt, body_mono_us,
-                                body_crc_ok ? h.q_ms : static_cast<uint16_t>(0),
-                                body_crc_ok ? h.enc_us : static_cast<uint16_t>(0),
-                                body_crc_ok ? h.air_ms : static_cast<uint16_t>(0),
+                                h.q_ms, h.enc_us, h.air_ms,
                                 k < seqs.size() ? seqs[k] : 0u, retx});
     }
   }
