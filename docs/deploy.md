@@ -225,12 +225,16 @@ A watchdog thread (`drone/src/igi_floor_watchdog.h`, fed by
 `drone/src/send_timer.h`) raises the floor in flight. It times every video
 send, on the sender pool and on the direct path, and judges one-second
 windows. A window is slow when its longest radio send is 30 ms or more, or
-when the chip's TX queue is 60 % full or more at its deepest in the window
-(the queue is read every 100 ms; frames can back up inside the chip while
-USB sends still return quickly). A window that is not slow is clean when
-the chip queue stayed under 30 % (a healthy link peaks near 22 %), and
-murky between 30 % and 60 %. Two slow windows among the last three judged
-ones within 30 s start an episode; murky and clean windows do not count
+when the middle one of its chip TX queue readings is 60 % full or more (the
+queue is read every 100 ms, about ten readings a window; frames can back up
+inside the chip while USB sends still return quickly). The middle reading
+is judged, not the deepest: the sender keeps two USB transfers pending
+(devourer's `tx.data_inflight`), so most of every frame waits in the chip
+queue and a healthy link peaks near 60 % at the top rung, but the queue
+empties before the next frame; a stall holds it full. A window that is not
+slow is clean when the middle reading is under 45 % (a healthy link stays
+at 41 % or less), and murky between 45 % and 60 %. Two slow windows among
+the last three judged ones within 30 s start an episode; murky and clean windows do not count
 toward it.
 
 - The floor steps up by `+2`, then `+4`, then `+8`, then goes straight to

@@ -543,6 +543,11 @@ int run_real_mode(const Config& cfg, uint8_t start_ch, const std::string& cfg_pa
   // Zerocopy RX went deaf intermittently on an xhci host; the heap path has
   // not.
   dev_cfg.tx.no_cancel_multipkt = true;
+  // Two video transfers pending: the host controller hands the chip the next
+  // one while the sender thread is still waiting for the CPU, so a late
+  // wake-up no longer leaves the air idle. The backlog then waits in the
+  // chip's queue, which the IGI floor watchdog judges with that in mind.
+  dev_cfg.tx.data_inflight = 2;
   dev_cfg.usb.rx_zerocopy = false;
 
   WiFiDriver wifi_driver{logger};

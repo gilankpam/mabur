@@ -2,8 +2,12 @@
 // its 40 MHz sends stall, the floor climbs in steps until they clear. Three
 // inputs per tick: the longest video send, the chip TX queue backlog, and the
 // channel's foreign busy airtime. Each one-second window is slow (a send of
-// 30 ms or more, or a backlog of 60 % or more), clean (no slow send and a
-// backlog under 30 %), or murky (in between). A window on a busy channel is
+// 30 ms or more, or a middle backlog reading of 60 % or more), clean (no slow
+// send and a middle reading under 45 %), or murky (in between). The middle
+// reading, not the deepest: the sender keeps the chip fed ahead of the air, so
+// most of every frame waits in the chip queue and a healthy link peaks near
+// 60 % at the top rung, yet empties before the next frame. A stall holds the
+// queue full between frames. A window on a busy channel is
 // not judged: foreign airtime stalls sends at any floor, and a raise cannot
 // fix it. Two slow windows among the last three judged start a climb. While
 // climbing, a slow or murky window raises again; three clean windows in a row
@@ -26,17 +30,18 @@ struct IgiFloorParams {
   uint8_t base = 0, cap = 0;            // cap <= base: watchdog off
   uint32_t window_ms = 1000;
   uint64_t slow_us = 30000;
-  uint8_t queue_slow_pct = 60;          // chip TX queue backlog; 0 = queue signal off
-  // 60, not lower: a healthy link can briefly fill the queue to about 40 %,
-  // while a real stall reads near 100 % and most faulty seconds reach 60 %.
+  // The window's middle chip TX queue reading (about ten a window); 0 = queue
+  // signal off. A stall reads 60 % or more in at least three seconds of four.
+  uint8_t queue_slow_pct = 60;
   // A real IGI stall reads a quiet channel (about 0 % busy); a jammer that
   // fills the TX queue reads about 50 %.
   uint8_t busy_max_pct = 20;            // 0 = busy gate off
-  // Clean needs the backlog under 30 %: healthy links peak near 22 %, a stall
-  // sits at 45 % or more. Between this and queue_slow_pct a window is murky:
-  // it does not count slow toward starting a climb, but during one it raises,
-  // since a level that only partly helps is not proven.
-  uint8_t clean_backlog_pct = 30;
+  // Clean needs the middle reading under 45 %: a healthy link stays at 41 %
+  // or less at the top rung, a stall reads 45 % or more in nine seconds of
+  // ten. Between this and queue_slow_pct a window is murky: it does not
+  // count slow toward starting a climb, but during one it raises, since a
+  // level that only partly helps is not proven.
+  uint8_t clean_backlog_pct = 45;
   // Three, not two: two clean windows in a row happen by chance under
   // interference.
   uint8_t keep_windows = 3;
@@ -79,7 +84,7 @@ class IgiFloorWatchdog {
     Event event = Event::None;
     uint8_t from = 0, level = 0;        // level = the floor to have set now
     uint32_t longest_ms = 0;            // Raised: the raising window's longest send
-    uint8_t backlog_pct = 0;            // Raised: the raising window's deepest backlog
+    uint8_t backlog_pct = 0;            // Raised: the raising window's middle backlog reading
     uint32_t hold_s = 0;                // Reverted: seconds before a new episode
     int busy_pct = -1;                  // Raised: the raising window's highest busy reading
   };
@@ -103,7 +108,7 @@ class IgiFloorWatchdog {
     const bool busy = p_.busy_max_pct != 0 && busy_pct >= p_.busy_max_pct;
     win_ok_ = win_ok_ && eligible && !busy;
     win_max_ = std::max(win_max_, longest_send_us);
-    win_q_ = std::max(win_q_, queue_backlog_pct);
+    if (win_qn_ < kMaxReadings) win_qs_[win_qn_++] = queue_backlog_pct;
     win_busy_ = std::max(win_busy_, busy_pct);
     if (now_ms < win_start_ + p_.window_ms) return none();
 
@@ -111,7 +116,11 @@ class IgiFloorWatchdog {
     // jump) is one ignored window, never several slow ones.
     const bool judged = win_ok_ && now_ms <= win_start_ + 2ull * p_.window_ms;
     const uint64_t longest = win_max_;
-    const uint8_t backlog = win_q_;
+    uint8_t backlog = 0;  // the middle reading (the upper one of an even count)
+    if (win_qn_ > 0) {
+      std::nth_element(win_qs_, win_qs_ + win_qn_ / 2, win_qs_ + win_qn_);
+      backlog = win_qs_[win_qn_ / 2];
+    }
     const int win_busy = win_busy_;
     const bool slow = longest >= p_.slow_us ||
                       (p_.queue_slow_pct != 0 && backlog >= p_.queue_slow_pct);
@@ -158,7 +167,7 @@ class IgiFloorWatchdog {
   Result none() const { Result r; r.from = r.level = level_; return r; }
 
   void open(uint64_t t) {
-    win_start_ = t; win_ok_ = true; win_max_ = 0; win_q_ = 0; win_busy_ = -1;
+    win_start_ = t; win_ok_ = true; win_max_ = 0; win_qn_ = 0; win_busy_ = -1;
   }
 
   void changed(uint64_t now) { last_act_ = now; open(now + p_.settle_ms); }
@@ -196,7 +205,11 @@ class IgiFloorWatchdog {
   IgiFloorParams p_;
   uint8_t level_;
   uint64_t win_start_ = 0, win_max_ = 0;
-  uint8_t win_q_ = 0;
+  // A judged window is at most two window lengths of 100 ms ticks; readings
+  // past the room are left out.
+  static constexpr int kMaxReadings = 32;
+  uint8_t win_qs_[kMaxReadings] = {};
+  int win_qn_ = 0;
   int win_busy_ = -1;
   bool win_ok_ = true;
   Judged hist_[3] = {};
