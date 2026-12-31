@@ -127,14 +127,36 @@ U-Boot and the partition table stay the vendor's. So does the vendor's root
 filesystem in mtd6: with mtd0, mtd3 and mtd4 saved first, writing those three
 back restores the old system.
 
+To install over USB, hold BOOT while plugging the board into a computer. It
+comes up in Rockchip's loader mode (`2207:110c`), and Rockchip's `upgrade_tool`
+(the SDK's `tools/linux/Linux_Upgrade_Tool/`) writes the three files.
+`rv1106_download_*.bin` is made in the SDK's `sysdrv/source/uboot/rkbin` with
+`tools/boot_merger RKBOOT/RV1106MINIALL.ini`. The numbers are 512-byte sectors:
+
+    upgrade_tool db rv1106_download_*.bin
+    upgrade_tool rl 0x0 0x200 mtd0.img        # save the three partitions first
+    upgrade_tool rl 0x800 0x2000 mtd3.img
+    upgrade_tool rl 0x2800 0xf000 mtd4.img
+    upgrade_tool el 0x2800 0xf000
+    upgrade_tool wl 0x0 env.img
+    upgrade_tool wl 0x800 boot.img
+    upgrade_tool wl 0x2800 0xf000 rootfs.ubi.rv1103
+    upgrade_tool rd
+
+The system image goes onto an erased partition and with the partition's size,
+which the tool asks for. That erases the settings with it: copy the pairing key
+again (`scp -O mabur.key root@192.168.77.1:/etc/mabur.key`) and set
+`radio.channels` in `/etc/mabur.toml` to the ground station's.
+
 What is particular about it:
 
 - **Two C libraries.** Rockchip's camera libraries exist for uClibc only, the
   rest of the image is glibc. `maburd` is the uClibc build from
   `tools/build-luckfox.sh`, with its own loader and libraries in `/oem/usr/lib`.
 - **The USB port does one thing at a time.** At boot it is a network card to the
-  computer: `ssh root@192.168.77.1`, which asks for a new password the first
-  time. It is a serial port too, with the kernel's boot messages and a login.
+  computer: `ssh root@192.168.77.1`. Root has no password on this image, and
+  OpenIPC's first-login step that asks for one is taken out (`builder.sh`):
+  whoever holds the USB port or the serial pins is root. It is a serial port too, with the kernel's boot messages and a login.
   If no computer has set the port up 10 s after `S95radio` runs, `usb-host` gives
   it to the radio and starts `maburd`. To get ssh back, plug it into a computer
   and power-cycle it. Do not switch back by writing to `otg_mode`: the kernel can

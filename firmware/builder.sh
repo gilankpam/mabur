@@ -227,6 +227,15 @@ case "${DEVICE}" in
         ;;
 esac
 cp -af "${BUILDER_DIR}/${ITEM}"/* "${FIRMWARE_DIR}"
+case "${DEVICE}" in rv1103_*)
+    # Root logs in without a password, and without OpenIPC's first-login step
+    # that asks for one: the USB port and the serial pins are this board's
+    # only ways in, and a script cannot pass that step.
+    sed -i 's|^\(root:.*\):/usr/sbin/openipc-claim$|\1:/bin/sh|' general/overlay/etc/passwd
+    grep -q '^root:.*:/bin/sh$' general/overlay/etc/passwd ||
+        { echo "error: general/overlay/etc/passwd: root's shell is not the one builder.sh replaces" >&2; exit 1; }
+    ;;
+esac
 
 echo_c 33 "\nBuilding the device"
 # Buildroot does not see that these packages' local files changed, nor that
