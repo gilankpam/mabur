@@ -315,6 +315,53 @@ TEST(probe_frames_are_no_agg_and_video_frames_are_not) {
   CHECK(radiotap_no_agg(sink.frames_[2]));
 }
 
+// The devourer-private TX_FLAGS queue field (TxMode::queue), same offset.
+static devourer::TxQueue radiotap_queue(const std::vector<uint8_t>& frame) {
+  REQUIRE(frame.size() >= 13);
+  return devourer::radiotap_tx_queue(read_le16(frame.data() + 8));
+}
+
+TEST(nack_resends_ride_the_normal_queue_alone_at_the_base_rate) {
+  // A re-send must pass the video already waiting in the chip's LOW queue,
+  // so it goes on NORMAL (which also takes it out of the aggregate). Video
+  // and every other stream keep the chip's own choice.
+  CaptureSink sink;
+  RadioTx tx(sink);
+  auto ladder = ladder_from(PhyMode::HT, 4, 40);
+  ladder[1].mcs = 5;
+  tx.set_ladder(ladder, std::nullopt);
+  const uint8_t body[] = {0x01};
+  CHECK(tx.send_body(kRetxMark, body, 1));
+  CHECK(tx.send_body(0, body, 1));
+  CHECK(tx.send_body(1, body, 1));
+  CHECK(tx.send_body(kMspStreamId, body, 1));
+  REQUIRE(sink.frames_.size() == 4);
+  devourer::TxMode want_mode = to_tx_mode(ladder[0], ladder[0].bw);
+  want_mode.no_agg = true;
+  want_mode.queue = devourer::TxQueue::Normal;
+  const auto want = devourer::build_stream_radiotap(want_mode);
+  const auto& f = sink.frames_[0];
+  REQUIRE(read_le16(&f[2]) == want.size());
+  CHECK(std::equal(want.begin(), want.end(), f.begin()));
+  CHECK(f[12] == 4);  // the base layer's MCS, not the enhancement's
+  CHECK(radiotap_queue(f) == devourer::TxQueue::Normal);
+  for (size_t i = 1; i < 4; ++i) {
+    CHECK(radiotap_queue(sink.frames_[i]) == devourer::TxQueue::Auto);
+    CHECK(!radiotap_no_agg(sink.frames_[i]));
+  }
+}
+
+TEST(control_frames_keep_the_chips_own_queue) {
+  // Management-type, so the chip puts them on HIGH: single frames, ahead of
+  // re-sends (NORMAL) and video (LOW).
+  for (const bool ldpc : {true, false}) {
+    const devourer::TxMode m = control_tx_mode(ldpc);
+    CHECK(m.queue == devourer::TxQueue::Auto);
+    CHECK(radiotap_queue(devourer::build_stream_radiotap(m)) ==
+          devourer::TxQueue::Auto);
+  }
+}
+
 TEST(control_tx_mode_is_mcs0_20mhz_coded_and_no_agg) {
   const devourer::TxMode m = control_tx_mode();
   CHECK(m.mode == devourer::TxMode::Mode::HT);

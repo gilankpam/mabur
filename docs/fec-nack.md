@@ -213,7 +213,9 @@ retx counters; steps 2–3 (bucket refill, ring walk, take, pack) are
    to `retx_miss`, `retx_refused` and `retx_syms`.
 4. `TxQueue::push_front` every body (pushed back-to-front, so they leave in
    request order ahead of queued video), each booked on the air clock; with
-   the repeat flag the whole answer is pushed twice.
+   the repeat flag the whole answer is pushed twice. Their queue entries
+   carry `kRetxMark` as the stream id, so `RadioTx` sends them on the chip's
+   NORMAL queue, ahead of the video already inside the chip (`docs/bw40.md`).
 
 **Bucket** (`drone/src/nack_bucket.h`). Tokens are symbols. Depth is
 `nack.burst_ms` (20) of air at the current op's delivered sid-0 rate,

@@ -72,6 +72,15 @@ void RadioTx::set_ladder(const std::array<rc::LayerTxSpec, 2>& ladder,
   for (size_t i = 0; i < ladder.size(); ++i)
     next->layers[i].radiotap =
         devourer::build_stream_radiotap(to_tx_mode(ladder[i], ladder[i].bw));
+  {
+    devourer::TxMode rm = to_tx_mode(ladder[0], ladder[0].bw);
+    rm.no_agg = true;
+    // NORMAL, not HIGH: the chip backs off before every HIGH frame, and the
+    // GS's next request starts in such a pause and is hit by the next
+    // re-send. A NORMAL burst leaves back to back.
+    rm.queue = devourer::TxQueue::Normal;
+    next->layers[3].radiotap = devourer::build_stream_radiotap(rm);
+  }
   if (probe) {
     // The probe airs alone (no_agg): folded into the current rung's
     // aggregate it would fly at the current rung's rate/width and its
@@ -90,7 +99,9 @@ void RadioTx::set_ladder(const std::array<rc::LayerTxSpec, 2>& ladder,
 bool RadioTx::build_frame(const Cache& cache, uint8_t stream_id,
                           const uint8_t* body, size_t len,
                           std::vector<uint8_t>& out) {
-  size_t idx = stream_id == kProbeStreamId ? 2 : (stream_id >= 2 ? 0 : stream_id);
+  size_t idx = stream_id == kProbeStreamId ? 2
+               : (stream_id & kRetxMark) ? 3
+               : (stream_id >= 2 ? 0 : stream_id);
   const LayerCache& lc = cache.layers[idx];
 
   // Missing radiotap cache entry (e.g. called before set_ladder). Sequence

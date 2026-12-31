@@ -52,7 +52,7 @@ Drone → GS (the downlink, nearly all of the airtime):
 |---|---|---|---|
 | video bodies, base (sid 0) + enh (sid 1) | one AU per frame; 60 AU/s at 60 fps SVC-T, alternating base/enh; each AU is one burst | 1405 B bodies (one 1376 B FEC block each, `fec.blocks_per_packet` 1), aggregated by `[ampdu]` (`max_num` 6, from `min_mcs_20`/`min_mcs_40`) | encoder bitrate (`run_bitrate_policy`), the per-rung FEC overhead pair, MCS, `fec.feed_batch` (bundle 1) |
 | probe stream (sid 5) | one body after every video AU while a probe is commanded, i.e. the AU rate | one 1405 B body, its own PPDU right behind the burst's last aggregate | MCS of rung `current + link.probe.rung_offset` (`docs/airtime-model.md` §6) |
-| NACK retransmits (sid 0 symbols) | on a verified `T_NACK` only | pushed at the TxQueue HEAD (`TxQueue::push_front`) | `[nack] air_pct`/`burst_ms` token bucket (`docs/fec-nack.md`) |
+| NACK retransmits (sid 0 symbols) | on a verified `T_NACK` only | pushed at the TxQueue HEAD (`TxQueue::push_front`), then sent on the chip's NORMAL queue, each body a PPDU of its own at the base layer's rate, ahead of the video waiting in the chip (`docs/bw40.md`) | `[nack] air_pct`/`burst_ms` token bucket (`docs/fec-nack.md`) |
 | MSP OSD (sid 4) | `msp.update_rate_hz` 3 | `msp.symbol_size` 1312 B units | not slotted |
 | T_TELEM | 1 Hz | 57 B payload (`TELEM_LEN`) | not slotted |
 | T_MAV_UP (MAVLink tunnel, drone → GS) | ≤ 1 per 50 ms | ≤ 600 B payload (`kMavMaxPayload`) | not slotted |

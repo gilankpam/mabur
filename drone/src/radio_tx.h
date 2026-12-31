@@ -65,14 +65,17 @@ class RadioTx {
   explicit RadioTx(FrameSink& sink);
 
   // Rebuilds the radiotap cache: slot 0/1 = the video ladder, slot 2 = the
-  // probe stream's MCS or empty when probe is nullopt.
+  // probe stream's MCS or empty when probe is nullopt, slot 3 = NACK
+  // re-sends: the base layer's rate, each frame a PPDU of its own on the
+  // chip's NORMAL queue, so it passes the video already waiting in the chip.
   void set_ladder(const std::array<rc::LayerTxSpec, 2>& ladder,
                   const std::optional<rc::LayerTxSpec>& probe);
 
   // Builds and sends one frame for `stream_id` mapped to a ladder slot:
   // stream 0→slot0, 1→slot1, kProbeStreamId→slot2 (dropped+counted when
-  // unset), anything else→slot0 (MSP OSD + side-channels ride the robust
-  // base rate). Returns whatever sink.send() returned. The
+  // unset), an id with kRetxMark set→slot3, anything else→slot0 (MSP OSD +
+  // side-channels ride the robust base rate). Returns whatever sink.send()
+  // returned. The
   // sequence counter is consumed (incremented, mod 4096) regardless of the
   // sink's return value, so a ground-station gap detector sees the loss
   // represented as a skipped sequence number.
@@ -99,7 +102,7 @@ class RadioTx {
     std::vector<uint8_t> radiotap;
   };
   struct Cache {
-    std::array<LayerCache, 3> layers;
+    std::array<LayerCache, 4> layers;
   };
 
   // Builds `radiotap | dot11(seq_) | body` into out, consuming seq_. False
