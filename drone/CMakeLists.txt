@@ -58,10 +58,42 @@ endif()
 target_include_directories(maburd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/src/maburd)
 target_link_libraries(maburd PRIVATE mabur_drone_core mabur_common devourer pthread)
 
+# The encoder behind venc/venc_core.h: star6e (SigmaStar) or rkmpi (Rockchip
+# RV1103/RV1106, tools/build-luckfox.sh).
+set(MABUR_VENC "star6e" CACHE STRING "Encoder backend for cross-builds: star6e or rkmpi")
+
 # Venc core: waybeam_venc star6e encoder folded in (spec
 # docs/superpowers/specs/2026-08-28-venc-foldin-design.md). ARM-only: it
 # drives SigmaStar MI via dlopen and has no host-runnable pipeline.
-if(CMAKE_CROSSCOMPILING)
+if(CMAKE_CROSSCOMPILING AND MABUR_VENC STREQUAL "rkmpi")
+  set(_sdk "$ENV{LUCKFOX_SDK}/media")
+  set(_abi arm-rockchip830-linux-uclibcgnueabihf)
+  set(_aiq ${_sdk}/isp/release_camera_engine_rkaiq_rv1106_${_abi})
+  set(_mpp ${_sdk}/mpp/release_mpp_rv1106_${_abi}/lib)
+  set(_rga ${_sdk}/rga/release_rga_rv1106_${_abi}/lib)
+  add_library(venc_core STATIC venc_rkmpi/venc_core_rkmpi.c
+    venc/idr_rate_limit.c venc/timing.c)
+  target_include_directories(venc_core
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/venc ${CMAKE_CURRENT_SOURCE_DIR}/vendor
+    PRIVATE ${_sdk}/rockit/rockit/mpi/sdk/include
+      ${_aiq}/include/rkaiq ${_aiq}/include/rkaiq/uAPI2 ${_aiq}/include/rkaiq/common
+      ${_aiq}/include/rkaiq/xcore ${_aiq}/include/rkaiq/algos
+      ${_aiq}/include/rkaiq/iq_parser ${_aiq}/include/rkaiq/iq_parser_v2)
+  target_compile_definitions(venc_core PRIVATE _GNU_SOURCE)
+  target_link_libraries(venc_core PUBLIC
+    ${_sdk}/rockit/rockit/lib/lib32/librockit.so ${_aiq}/lib/librkaiq.so
+    pthread rt m)
+  target_link_libraries(mabur_drone_core PUBLIC venc_core)
+  target_link_libraries(venc_core PUBLIC mabur_drone_core)  # the frame ring; see below
+  target_compile_definitions(mabur_drone_core PUBLIC MABUR_HAVE_VENC MABUR_VENC_RKMPI)
+  # /oem/usr/lib: where the board's image keeps the media libraries.
+  # exclude-libs: maburd's static libstdc++ must not override the older one
+  # those libraries were built with.
+  target_link_options(maburd PRIVATE -static-libstdc++ -static-libgcc
+    -Wl,--exclude-libs,ALL -Wl,-rpath,/oem/usr/lib
+    -Wl,-rpath-link,${_mpp}:${_rga})
+  set_target_properties(maburd PROPERTIES SKIP_BUILD_RPATH TRUE)
+elseif(CMAKE_CROSSCOMPILING)
   # CONFIGURE_DEPENDS: without it the glob is evaluated once at configure
   # time, so adding or deleting a drone/venc/*.c between builds silently
   # keeps the stale file list until someone re-runs cmake by hand — on a

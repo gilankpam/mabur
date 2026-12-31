@@ -393,7 +393,11 @@ int run_real_mode(const Config& cfg, uint8_t start_ch, const std::string& cfg_pa
     // a fixed property of the image maburd is built for, not a knob (it was
     // briefly a config key; nothing ever needed to change it).
     static constexpr const char* kModuleLoader = "/usr/bin/load_sigmastar -i";
+#ifdef MABUR_VENC_RKMPI
+    const bool run_loader = false;  // the board's own init loads its media modules
+#else
     const bool run_loader = !mabur::mi_modules_live("/sys/module");
+#endif
     if (run_loader)
       std::fprintf(stderr, "MI modules not live: running `%s`\n", kModuleLoader);
     module_loader_thread = std::thread([run_loader]() {
@@ -643,6 +647,7 @@ int run_real_mode(const Config& cfg, uint8_t start_ch, const std::string& cfg_pa
   // never did.
   {
     if (module_loader_thread.joinable()) module_loader_thread.join();
+#ifndef MABUR_VENC_RKMPI
     const auto mi = mabur::wait_for_mi_modules("/sys/module", 15000);
     if (!mi.ready) {
       std::fprintf(stderr, "warning: MI modules not live after %d ms, starting venc anyway\n",
@@ -650,6 +655,7 @@ int run_real_mode(const Config& cfg, uint8_t start_ch, const std::string& cfg_pa
     } else if (mi.waited_ms > 0) {
       std::fprintf(stderr, "waited %d ms for the MI modules\n", mi.waited_ms);
     }
+#endif
   }
   m.record_configure(cfg);
   if (venc_core_start(&cfg.venc.core, &m.vcb) != 0) {

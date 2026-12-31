@@ -1,0 +1,20 @@
+# maburd on the Luckfox Pico (RV1103) with the SC3336 camera. A proof of
+# concept: docs/luckfox-rv1103.md. Copy to /etc/mabur.toml.
+
+[radio]
+channels = [40, 64, 112, 144]   # the channel set; same as the ground station's
+
+[link]
+key_file = "/etc/mabur.key"     # pairing key; same file on the ground station
+
+[venc]
+sensor_bin = "/oem/usr/share/iqfiles"   # here a DIRECTORY: the camera's rkaiq tuning files
+size = "1280x720"               # start small on this 64 MB board; "1920x1080" next
+fps = 30                        # the camera driver's only rate
+slices = 1                      # slice split is not ported
+
+[record]
+enable = false                  # not ported
+
+[msp]
+enable = false                  # needs a UART enabled in the board's device tree
