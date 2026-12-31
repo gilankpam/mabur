@@ -188,6 +188,29 @@ If the board no longer boots or answers: hold BOOT while plugging it in, load
 of `boot` (`wl 0x800`) and `env` (`wl 0x0`) back. The vendor's system in the last
 partition then starts again, with adb.
 
+## Flight controller OSD
+
+The image turns on two serial ports for a flight controller, and `maburd` reads
+its OSD (MSP DisplayPort) from the first:
+
+| Port | Device | Board TX, to the FC's RX | Board RX, from the FC's TX |
+|---|---|---|---|
+| UART3 (default) | `/dev/ttyS3` | pin 12 | pin 13 |
+| UART4 | `/dev/ttyS4` | pin 11 | pin 10 |
+
+Both are 3.3 V. Connect the grounds too (pin 2 or 21). On the flight controller
+set that UART to MSP DisplayPort at 115200 baud. For UART4 set
+`serial = "/dev/ttyS4"` under `[msp]` in `/etc/mabur.toml`. UART2 (pins 4 and 5)
+stays the console.
+
+Without a flight controller `maburd` runs as before, only without an OSD. With
+one, the ground station also learns whether it is armed. Not yet tried with a
+flight controller.
+
+A board installed before the ports were on needs only the new `boot.img`; the
+settings stay. It also keeps its old `/etc/mabur.toml`: set `enable = true` and
+`serial = "/dev/ttyS3"` under `[msp]` there.
+
 ## Camera test, without the radio
 
 `maburcam` runs only the camera and encoder. It works on the stock image with

@@ -239,18 +239,20 @@ esac
 
 echo_c 33 "\nBuilding the device"
 # Buildroot does not see that these packages' local files changed, nor that
-# the kernel's camera driver patch did: a changed patch rebuilds the kernel,
-# and linux-patcher with it, whose copy of the modules would win otherwise.
+# the kernel's patches did (camera driver, device tree): a changed patch
+# rebuilds the kernel, and linux-patcher with it, whose copy of the modules
+# would win otherwise.
 case "${DEVICE}" in rv1103_*)
     STALE="br-mabur-luckfox-dirclean br-rockchip-osdrv-rv11xx-dirclean"
-    PATCH_SUM=$(sha256sum < "${MABUR_SRC_DIR}/drone/venc_rkmpi/sc3336-60fps.patch")
-    [ "$(cat output/sc3336-patch.sum 2>/dev/null)" = "${PATCH_SUM}" ] ||
+    PATCH_SUM=$(cat "${MABUR_SRC_DIR}/drone/venc_rkmpi/sc3336-60fps.patch" \
+        "${BUILDER_DIR}/${ITEM}/br-ext-chip-rockchip/board/rv1106/luckfox-pico-mini-b.patch" | sha256sum)
+    [ "$(cat output/kernel-patches.sum 2>/dev/null)" = "${PATCH_SUM}" ] ||
         STALE="${STALE} br-linux-dirclean br-linux-patcher-dirclean"
     make BOARD="${DEVICE}" ${STALE}
     ;;
 esac
 make BOARD="${DEVICE}"
-case "${DEVICE}" in rv1103_*) echo "${PATCH_SUM}" > output/sc3336-patch.sum ;; esac
+case "${DEVICE}" in rv1103_*) echo "${PATCH_SUM}" > output/kernel-patches.sum ;; esac
 case "${DEVICE}" in rv1103_*) pack_luckfox ;; esac
 build_uboot
 write_build_info

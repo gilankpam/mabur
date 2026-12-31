@@ -1,8 +1,9 @@
-The Mini B is a Pico Plus without the Ethernet socket.
+The Mini B is a Pico Plus without the Ethernet socket. UART3 and UART4 are on
+for a flight controller; UART2 is the console.
 
 --- /dev/null
 +++ b/arch/arm/boot/dts/rv1103g-luckfox-pico-mini-b.dts
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,18 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +#include "rv1103g-luckfox-pico-plus.dts"
 +
@@ -12,4 +13,12 @@ The Mini B is a Pico Plus without the Ethernet socket.
 +
 +&gmac {
 +	status = "disabled";
++};
++
++&uart3 {
++	status = "okay";
++};
++
++&uart4 {
++	status = "okay";
 +};
