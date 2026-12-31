@@ -191,17 +191,21 @@ partition then starts again, with adb.
 ## Flight controller OSD
 
 The image turns on two serial ports for a flight controller, and `maburd` reads
-its OSD (MSP DisplayPort) from the first:
+its OSD (MSP DisplayPort) from UART4:
 
 | Port | Device | Board TX, to the FC's RX | Board RX, from the FC's TX |
 |---|---|---|---|
-| UART3 (default) | `/dev/ttyS3` | pin 12 | pin 13 |
-| UART4 | `/dev/ttyS4` | pin 11 | pin 10 |
+| UART4 (default) | `/dev/ttyS4` | pin 11 | pin 10 |
+| UART3 | `/dev/ttyS3` | pin 12 | pin 13 |
 
 Both are 3.3 V. Connect the grounds too (pin 2 or 21). On the flight controller
-set that UART to MSP DisplayPort at 115200 baud. For UART4 set
-`serial = "/dev/ttyS4"` under `[msp]` in `/etc/mabur.toml`. UART2 (pins 4 and 5)
-stays the console.
+set that UART to MSP DisplayPort at 115200 baud. For UART3 set
+`serial = "/dev/ttyS3"` under `[msp]` in `/etc/mabur.toml`.
+
+**Do not put the flight controller on UART2 (pins 4 and 5), the console.** U-Boot
+reads that port at power-on and takes some bytes as commands: `0x02` for the
+loader mode, `0x03` to stop the boot. OSD messages are full of those bytes, so a
+flight controller that is already sending can keep the board from booting.
 
 Without a flight controller `maburd` runs as before, only without an OSD. With
 one, the ground station also learns whether it is armed. Not yet tried with a
@@ -209,7 +213,7 @@ flight controller.
 
 A board installed before the ports were on needs only the new `boot.img`; the
 settings stay. It also keeps its old `/etc/mabur.toml`: set `enable = true` and
-`serial = "/dev/ttyS3"` under `[msp]` there.
+`serial = "/dev/ttyS4"` under `[msp]` there.
 
 ## Camera test, without the radio
 

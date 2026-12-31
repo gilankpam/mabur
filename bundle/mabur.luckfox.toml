@@ -28,4 +28,4 @@ enable = false                  # not ported
 
 [msp]
 enable = true                   # the flight controller's OSD
-serial = "/dev/ttyS3"           # UART3: TX pin 12, RX pin 13. "/dev/ttyS4" is UART4: TX pin 11, RX pin 10
+serial = "/dev/ttyS4"           # UART4: TX pin 11, RX pin 10. "/dev/ttyS3" is UART3: TX pin 12, RX pin 13

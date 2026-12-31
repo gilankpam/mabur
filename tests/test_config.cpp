@@ -1675,7 +1675,7 @@ TEST(luckfox_bundle_loads) {
   CHECK(c.venc.core.width == 1920 && c.venc.core.height == 1080);
   CHECK(c.venc.core.slices == 1);
   CHECK(c.msp.enable);
-  CHECK(c.msp.serial == "/dev/ttyS3");
+  CHECK(c.msp.serial == "/dev/ttyS4");
   CHECK(!c.low_power.enable);
 }
 
