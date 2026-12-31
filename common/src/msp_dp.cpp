@@ -62,16 +62,29 @@ std::vector<MspMessage> MspParser::feed(const uint8_t* p, size_t n) {
   return out;
 }
 
+std::optional<std::pair<int, int>> msp_osd_canvas(const MspMessage& m) {
+  if (m.cmd != MSP_CMD_OSD_CANVAS || m.payload.size() < 2) return std::nullopt;
+  const int cols = m.payload[0];
+  const int rows = m.payload[1];
+  if (cols < 1 || cols > 64 || rows < 1 || rows > 32) return std::nullopt;
+  return std::make_pair(cols, rows);
+}
+
+void msp_append_osd_canvas_request(std::vector<uint8_t>& out) {
+  msp_append_message(out, MSP_CMD_OSD_CANVAS, nullptr, 0);
+}
+
 void MspScreen::set_canvas(uint8_t hd_option) {
-  // msp_displayport.h msp_hd_options_e: 0=SD 30x16, 1=HD 50x18, 2=HD 30x16,
+  // msp_displayport.h msp_hd_options_e: 0=SD 30x16, 1=HD (hd_cols_ x hd_rows_,
+  // default 50x18 until MSP_CMD_OSD_CANVAS reports e.g. 53x20), 2=HD 30x16,
   // 3=HD 60x22.
-  int cols = 50, rows = 18;
+  int cols = hd_cols_, rows = hd_rows_;
   switch (hd_option) {
     case 0: cols = 30; rows = 16; break;
-    case 1: cols = 50; rows = 18; break;
+    case 1: cols = hd_cols_; rows = hd_rows_; break;
     case 2: cols = 30; rows = 16; break;
     case 3: cols = 60; rows = 22; break;
-    default: cols = 50; rows = 18; break;
+    default: cols = hd_cols_; rows = hd_rows_; break;
   }
   if (cols != cols_ || rows != rows_) {
     cols_ = cols;
@@ -82,6 +95,15 @@ void MspScreen::set_canvas(uint8_t hd_option) {
 }
 
 bool MspScreen::apply(const MspMessage& m) {
+  if (m.cmd == MSP_CMD_OSD_CANVAS) {
+    if (auto sz = msp_osd_canvas(m)) {
+      hd_cols_ = sz->first;
+      hd_rows_ = sz->second;
+      have_hd_canvas_ = true;
+      set_canvas(hd_option_);
+    }
+    return false;
+  }
   if (m.cmd != MSP_CMD_DISPLAYPORT || m.payload.empty()) return false;
   const auto& p = m.payload;
   switch (p[0]) {
@@ -132,6 +154,15 @@ std::vector<uint8_t> MspScreen::serialize_snapshot(size_t max_bytes,
     msp_append_message(out, MSP_CMD_DISPLAYPORT, opt, 3);
   } else {
     trunc = true;
+  }
+  if (have_hd_canvas_ && hd_option_ == 1) {
+    if (fits(2 + 6)) {
+      uint8_t cv[2] = {static_cast<uint8_t>(hd_cols_),
+                       static_cast<uint8_t>(hd_rows_)};
+      msp_append_message(out, MSP_CMD_OSD_CANVAS, cv, 2);
+    } else {
+      trunc = true;
+    }
   }
 
   for (int r = 0; r < rows_ && !trunc; ++r) {

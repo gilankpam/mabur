@@ -130,4 +130,34 @@ TEST(message_hook_sees_every_message_and_leaves_displayport_alone) {
   CHECK(src.snapshots_sent() == 1);         // the screen still forwarded once
 }
 
+TEST(osd_canvas_reply_propagates_through_snapshot) {
+  MspSourceCfg cfg;
+  std::vector<std::vector<uint8_t>> bodies;
+  MspSource src(cfg, [&](const uint8_t* b, size_t n){ bodies.emplace_back(b, b + n); });
+
+  std::vector<uint8_t> s = {'$', 'M', '>', 2, 189, 53, 20, static_cast<uint8_t>(2 ^ 189 ^ 53 ^ 20)};
+  append_msp(s, 182, {2});
+  append_msp(s, 182, {3, 19, 51, 0, 'H', 'I'});
+  append_msp(s, 182, {4});
+  src.on_serial_bytes(s.data(), s.size(), 1000);
+
+  int block_payload = cfg.symbol_size + static_cast<int>(sw::kSwHeaderLen);
+  SwDecoder dec(SwConfig{cfg.symbol_size, cfg.window, 0.0});
+  std::vector<std::vector<uint8_t>> snaps;
+  for (auto& body : bodies) {
+    auto u = sbi_unpack(body.data(), body.size(), block_payload);
+    for (auto& env : u.survivors)
+      for (auto& pkt : dec.add_symbol(env.data(), env.size(), 1000))
+        snaps.push_back(pkt);
+  }
+  REQUIRE(snaps.size() == 1);
+  MspScreen screen;
+  MspParser p;
+  for (auto& m : p.feed(snaps[0].data(), snaps[0].size())) screen.apply(m);
+  CHECK(screen.cols() == 53);
+  CHECK(screen.rows() == 20);
+  CHECK(screen.cell(19, 51) == 'H');
+  CHECK(screen.cell(19, 52) == 'I');
+}
+
 MTEST_MAIN

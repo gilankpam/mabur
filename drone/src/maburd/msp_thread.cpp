@@ -64,13 +64,18 @@ void RealMode::run_msp(std::atomic<bool>& stop, const MspCfg m) {
   // this poll period ever changes, revisit that margin.
   constexpr uint64_t kArmPollMs = 500;
   constexpr uint64_t kFcVarPollMs = 1000;
+  constexpr uint64_t kCanvasPollMs = 1000;
   std::vector<uint8_t> status_req;
   mabur::msp_append_status_request(status_req);
   std::vector<uint8_t> fc_var_req;
   mabur::msp_append_fc_variant_request(fc_var_req);
+  std::vector<uint8_t> canvas_req;
+  mabur::msp_append_osd_canvas_request(canvas_req);
   uint64_t last_poll_ms = 0;
   uint64_t last_fc_var_poll_ms = 0;
+  uint64_t last_canvas_poll_ms = 0;
   bool fc_var_known = false;
+  bool canvas_known = false;
   // Installed whether or not low power is on: the arm state feeds the
   // Telem bits too, and low_power.enable is a live knob.
   src.set_message_hook([&](const mabur::MspMessage& msg) {
@@ -81,6 +86,12 @@ void RealMode::run_msp(std::atomic<bool>& stop, const MspCfg m) {
         fc_var_known = true;
         vtx_rec.set_fc_variant(*var);
         std::fprintf(stderr, "maburd msp: FC variant %.4s\n", var->data());
+      }
+    }
+    if (!canvas_known) {
+      if (auto sz = mabur::msp_osd_canvas(msg)) {
+        canvas_known = true;
+        std::fprintf(stderr, "maburd msp: OSD canvas %dx%d\n", sz->first, sz->second);
       }
     }
   });
@@ -97,6 +108,8 @@ void RealMode::run_msp(std::atomic<bool>& stop, const MspCfg m) {
         continue;
       }
       last_fc_var_poll_ms = 0;
+      last_canvas_poll_ms = 0;
+      canvas_known = false;
       std::fprintf(stderr, "maburd msp: reading %s @ %d\n",
                    m.serial.c_str(), m.baud);
     }
@@ -114,6 +127,11 @@ void RealMode::run_msp(std::atomic<bool>& stop, const MspCfg m) {
           (last_fc_var_poll_ms == 0 || t - last_fc_var_poll_ms >= kFcVarPollMs)) {
         last_fc_var_poll_ms = t;
         if (serial.write(fc_var_req.data(), fc_var_req.size()) < 0) serial.close();
+      }
+      if (!canvas_known && serial.is_open() &&
+          (last_canvas_poll_ms == 0 || t - last_canvas_poll_ms >= kCanvasPollMs)) {
+        last_canvas_poll_ms = t;
+        if (serial.write(canvas_req.data(), canvas_req.size()) < 0) serial.close();
       }
     }
   }
