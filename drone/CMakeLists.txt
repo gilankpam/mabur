@@ -89,10 +89,14 @@ if(CMAKE_CROSSCOMPILING AND MABUR_VENC STREQUAL "rkmpi")
   # /oem/usr/lib: where the board's image keeps the media libraries.
   # exclude-libs: maburd's static libstdc++ must not override the older one
   # those libraries were built with.
-  target_link_options(maburd PRIVATE -static-libstdc++ -static-libgcc
-    -Wl,--exclude-libs,ALL -Wl,-rpath,/oem/usr/lib
-    -Wl,-rpath-link,${_mpp}:${_rga})
-  set_target_properties(maburd PROPERTIES SKIP_BUILD_RPATH TRUE)
+  add_executable(maburcam venc_rkmpi/maburcam.cpp)
+  target_link_libraries(maburcam PRIVATE mabur_drone_core)
+  foreach(_exe maburd maburcam)
+    target_link_options(${_exe} PRIVATE -static-libstdc++ -static-libgcc
+      -Wl,--exclude-libs,ALL -Wl,-rpath,/oem/usr/lib
+      -Wl,-rpath-link,${_mpp}:${_rga})
+    set_target_properties(${_exe} PROPERTIES SKIP_BUILD_RPATH TRUE)
+  endforeach()
 elseif(CMAKE_CROSSCOMPILING)
   # CONFIGURE_DEPENDS: without it the glob is evaluated once at configure
   # time, so adding or deleting a drone/venc/*.c between builds silently

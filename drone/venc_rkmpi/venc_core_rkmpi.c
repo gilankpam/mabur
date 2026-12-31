@@ -24,17 +24,25 @@
 #include "rk_aiq_user_api2_imgproc.h"
 #include "rk_aiq_user_api2_sysctl.h"
 
+#include <fcntl.h>
+#include <linux/v4l2-subdev.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 
 #define CHN 0
-/* The stock SC3336 driver's only linear mode is 2304x1296 at 30 fps. */
-#define SENSOR_FPS 30
-#define SENSOR_W 2304
-#define SENSOR_H 1296
 #define GET_STREAM_TIMEOUT_MS 200
 #define NO_FRAME_FAULT_US 5000000u
+
+/* The SC3336's modes, slowest first; both show the full field of view. The
+ * second is 2x2 binned and needs the driver patch next to this file. */
+typedef struct {
+	uint32_t w, h, fps;
+} SensorMode;
+static const SensorMode kModes[] = {{2304, 1296, 30}, {1152, 648, 60}};
+#define N_MODES (sizeof(kModes) / sizeof(kModes[0]))
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static VencCallbacks g_cb;
@@ -47,6 +55,7 @@ static int g_thread_up;
 static int g_stop;
 static uint32_t g_frames;
 static int g_kbps = -1;
+static SensorMode g_mode;   /* the running mode; valid while g_chn_up */
 
 static const MPP_CHN_S kVi = {RK_ID_VI, 0, CHN};
 static const MPP_CHN_S kVenc = {RK_ID_VENC, 0, CHN};
@@ -58,6 +67,50 @@ static int rk_fail(const char *what, int rc)
 }
 
 /* ── ISP ──────────────────────────────────────────────────────────────── */
+
+/* Puts the camera driver in g_mode; rkaiq then runs whatever mode is set. */
+static int sensor_set_mode(const char *name)
+{
+	struct v4l2_subdev_format fmt;
+	char path[64], got[64];
+	int i, fd = -1, rc;
+
+	for (i = 0; i < 16 && fd < 0; i++) {
+		FILE *f;
+
+		snprintf(path, sizeof(path), "/sys/class/video4linux/v4l-subdev%d/name", i);
+		f = fopen(path, "r");
+		if (!f)
+			continue;
+		if (fgets(got, sizeof(got), f)) {
+			got[strcspn(got, "\n")] = 0;
+			if (strcmp(got, name) == 0) {
+				snprintf(path, sizeof(path), "/dev/v4l-subdev%d", i);
+				fd = open(path, O_RDWR | O_CLOEXEC);
+			}
+		}
+		fclose(f);
+	}
+	if (fd < 0)
+		return rk_fail("camera device not found", 0);
+	memset(&fmt, 0, sizeof(fmt));
+	fmt.which = V4L2_SUBDEV_FORMAT_ACTIVE;
+	fmt.format.width = g_mode.w;
+	fmt.format.height = g_mode.h;
+	rc = ioctl(fd, VIDIOC_SUBDEV_S_FMT, &fmt);
+	close(fd);
+	if (rc != 0)
+		return rk_fail("setting the camera mode", rc);
+	/* A driver without the mode answers with its nearest one. */
+	if (fmt.format.width != g_mode.w || fmt.format.height != g_mode.h) {
+		fprintf(stderr, "ERROR: venc: the camera driver has no %ux%u mode "
+			"(it gave %ux%u): install the patched sc3336.ko\n",
+			(unsigned)g_mode.w, (unsigned)g_mode.h,
+			(unsigned)fmt.format.width, (unsigned)fmt.format.height);
+		return -1;
+	}
+	return 0;
+}
 
 static int isp_start(const VencCfg *cfg)
 {
@@ -71,6 +124,8 @@ static int isp_start(const VencCfg *cfg)
 		return rk_fail("camera not found: enumStaticMetasByPhyId", rc);
 	printf("> venc: camera %s, IQ files in %s\n",
 		info.sensor_info.sensor_name, cfg->sensor_bin);
+	if (sensor_set_mode(info.sensor_info.sensor_name) != 0)
+		return -1;
 	rk_aiq_uapi2_sysctl_preInit_devBufCnt(info.sensor_info.sensor_name,
 		"rkraw_rx", 2);
 	g_aiq = rk_aiq_uapi2_sysctl_init(info.sensor_info.sensor_name,
@@ -88,7 +143,7 @@ static int isp_start(const VencCfg *cfg)
 	rc = rk_aiq_user_api2_ae_getExpSwAttr(g_aiq, &ae);
 	if (rc == 0) {
 		ae.stAuto.stFrmRate.isFpsFix = true;
-		ae.stAuto.stFrmRate.FpsValue = SENSOR_FPS;
+		ae.stAuto.stFrmRate.FpsValue = g_mode.fps;
 		rc = rk_aiq_user_api2_ae_setExpSwAttr(g_aiq, ae);
 	}
 	if (rc != 0)
@@ -129,8 +184,8 @@ static int vi_start(const VencCfg *cfg)
 
 	chn.stIspOpt.u32BufCount = 2;
 	chn.stIspOpt.enMemoryType = VI_V4L2_MEMORY_TYPE_DMABUF;
-	chn.stIspOpt.stMaxSize.u32Width = SENSOR_W;
-	chn.stIspOpt.stMaxSize.u32Height = SENSOR_H;
+	chn.stIspOpt.stMaxSize.u32Width = g_mode.w;
+	chn.stIspOpt.stMaxSize.u32Height = g_mode.h;
 	chn.stSize.u32Width = cfg->width;
 	chn.stSize.u32Height = cfg->height;
 	chn.enPixelFormat = RK_FMT_YUV420SP;
@@ -180,7 +235,7 @@ static int venc_start(const VencCfg *cfg)
 	attr.stRcAttr.stH265Cbr.u32BitRate = VENC_BOOT_BITRATE_KBPS;
 	attr.stRcAttr.stH265Cbr.u32Gop = gop;
 	attr.stRcAttr.stH265Cbr.u32StatTime = 1;
-	attr.stRcAttr.stH265Cbr.u32SrcFrameRateNum = SENSOR_FPS;
+	attr.stRcAttr.stH265Cbr.u32SrcFrameRateNum = g_mode.fps;
 	attr.stRcAttr.stH265Cbr.u32SrcFrameRateDen = 1;
 	attr.stRcAttr.stH265Cbr.fr32DstFrameRateNum = cfg->fps;
 	attr.stRcAttr.stH265Cbr.fr32DstFrameRateDen = 1;
@@ -199,6 +254,26 @@ static int venc_start(const VencCfg *cfg)
 
 /* ── Encoder thread ───────────────────────────────────────────────────── */
 
+/* The link drops only frames whose NAL type is TRAIL_N (0). This encoder types
+ * its unreferenced frames TRAIL_R like the rest and says which they are in
+ * enRefType, so those get the right type on their way into the ring. */
+static int write_droppable(const VencFrameMeta *meta, const uint8_t *au,
+	uint32_t len, uint32_t vcl)
+{
+	const uint8_t nal_hdr = au[vcl] & 0x81;
+
+	if (venc_frame_ring_begin_write(g_ring, meta) != 0)
+		return -1;
+	if (venc_frame_ring_append(g_ring, au, vcl) != 0 ||
+	    venc_frame_ring_append(g_ring, &nal_hdr, 1) != 0 ||
+	    venc_frame_ring_append(g_ring, au + vcl + 1, len - vcl - 1) != 0) {
+		venc_frame_ring_abort_write(g_ring);
+		return -1;
+	}
+	venc_frame_ring_commit_write(g_ring);
+	return 0;
+}
+
 static void publish(const VENC_STREAM_S *s, const uint8_t *au, uint32_t len)
 {
 	VencFrameMeta meta;
@@ -207,12 +282,12 @@ static void publish(const VENC_STREAM_S *s, const uint8_t *au, uint32_t len)
 	const uint64_t pts = s->pstPack[0].u64PTS;
 	const uint64_t age = wb_monotonic_us() - pts;
 
-	/* The NAL types decide which frames the link may drop, and only the
-	 * hardware can show what the encoder really emits: say it once. */
+	/* What the encoder emits decides which frames the link may drop, and it
+	 * can change with the board's media libraries: say it once. */
 	if (g_frames < 6) {
-		printf("> venc: frame %u: nal type %d, %u bytes, %u packs\n",
-			(unsigned)g_frames, type, (unsigned)len,
-			(unsigned)s->u32PackCount);
+		printf("> venc: frame %u: nal type %d, ref type %d, %u bytes, %u packs\n",
+			(unsigned)g_frames, type, (int)s->stH265Info.enRefType,
+			(unsigned)len, (unsigned)s->u32PackCount);
 		fflush(stdout);
 	}
 	__atomic_fetch_add(&g_frames, 1, __ATOMIC_RELAXED);
@@ -224,11 +299,12 @@ static void publish(const VENC_STREAM_S *s, const uint8_t *au, uint32_t len)
 	meta.enc_us = age < 1000000u ? (uint16_t)(age > 65535 ? 65535 : age) : 0;
 	if (type == 19 || type == 20)
 		meta.flags = VENC_FRAME_FLAG_IDR;
-	else if (type == 0) /* TRAIL_N, the only type the link treats as droppable */
+	else if (type == 1 && s->stH265Info.enRefType == ENHANCE_PSLICE_NOTFORREF)
 		meta.flags = VENC_FRAME_FLAG_ENHANCE;
 
-	if (venc_frame_ring_write(g_ring, &meta, au, len) != 0 &&
-	    !(meta.flags & VENC_FRAME_FLAG_ENHANCE) && g_cb.on_chain_break)
+	if (meta.flags & VENC_FRAME_FLAG_ENHANCE)
+		write_droppable(&meta, au, len, (uint32_t)vcl); /* a lost one breaks nothing */
+	else if (venc_frame_ring_write(g_ring, &meta, au, len) != 0 && g_cb.on_chain_break)
 		g_cb.on_chain_break(g_cb.user);
 }
 
@@ -293,16 +369,23 @@ static void pipeline_stop(void)
 	g_kbps = -1;
 }
 
+/* Checks the config and picks the camera mode for it. */
 static int cfg_ok(const VencCfg *cfg)
 {
-	if (cfg->fps > SENSOR_FPS) {
-		fprintf(stderr, "ERROR: venc.fps %u: this camera gives %d at most\n",
-			(unsigned)cfg->fps, SENSOR_FPS);
+	size_t i = 0;
+
+	while (i < N_MODES && kModes[i].fps < cfg->fps)
+		i++;
+	if (i == N_MODES) {
+		fprintf(stderr, "ERROR: venc.fps %u: this camera gives %u at most\n",
+			(unsigned)cfg->fps, (unsigned)kModes[N_MODES - 1].fps);
 		return 0;
 	}
-	if (cfg->width > SENSOR_W || cfg->height > SENSOR_H) {
-		fprintf(stderr, "ERROR: venc.size: this camera gives %dx%d at most\n",
-			SENSOR_W, SENSOR_H);
+	g_mode = kModes[i];
+	if (cfg->width > g_mode.w || cfg->height > g_mode.h) {
+		fprintf(stderr, "ERROR: venc.size: this camera gives %ux%u at most "
+			"at %u fps\n", (unsigned)g_mode.w, (unsigned)g_mode.h,
+			(unsigned)cfg->fps);
 		return 0;
 	}
 	if (cfg->slices > 1) {
@@ -428,7 +511,7 @@ static int set_rate(uint32_t kbps, uint32_t fps)
 				kbps > VENC_BITRATE_MAX_KBPS ? VENC_BITRATE_MAX_KBPS : kbps;
 		if (fps)
 			attr.stRcAttr.stH265Cbr.fr32DstFrameRateNum =
-				fps > SENSOR_FPS ? SENSOR_FPS : fps;
+				fps > g_mode.fps ? g_mode.fps : fps;
 		rc = RK_MPI_VENC_SetChnAttr(CHN, &attr) == RK_SUCCESS ? 0 : -1;
 		if (rc == 0 && kbps)
 			__atomic_store_n(&g_kbps, (int)kbps, __ATOMIC_RELAXED);

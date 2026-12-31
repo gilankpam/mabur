@@ -77,6 +77,8 @@ cmake -S . -B build-luckfox -DCMAKE_TOOLCHAIN_FILE=cmake/arm-luckfox.cmake \
   -DDEVOURER_JAGUAR2_8821C=OFF -DDEVOURER_JAGUAR3_8822C=OFF \
   -DDEVOURER_JAGUAR3_8822E=ON -DDEVOURER_8733B=OFF -DDEVOURER_KESTREL_8852B=OFF \
   -DDEVOURER_KESTREL_8852C=OFF -DDEVOURER_LOG_MAX_LEVEL=WARN
-cmake --build build-luckfox -j"$(nproc)" --target maburd
-"$VENDOR/bin/$TRIPLE-strip" build-luckfox/drone/maburd -o out/luckfox/maburd
+cmake --build build-luckfox -j"$(nproc)" --target maburd maburcam
+for exe in maburd maburcam; do
+  "$VENDOR/bin/$TRIPLE-strip" build-luckfox/drone/$exe -o out/luckfox/$exe
+done
 "$VENDOR/bin/$TRIPLE-readelf" -d out/luckfox/maburd | grep -E 'NEEDED|R.*PATH'

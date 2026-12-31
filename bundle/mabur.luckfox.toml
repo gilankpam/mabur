@@ -8,9 +8,11 @@ channels = [40, 64, 112, 144]   # the channel set; same as the ground station's
 key_file = "/etc/mabur.key"     # pairing key; same file on the ground station
 
 [venc]
-sensor_bin = "/oem/usr/share/iqfiles"   # here a DIRECTORY: the camera's rkaiq tuning files
-size = "1280x720"               # start small on this 64 MB board; "1920x1080" next
-fps = 30                        # the camera driver's only rate
+# 60 fps needs the patched sc3336.ko. The stock driver gives 30 fps: then set
+# fps = 30, size up to "1920x1080", sensor_bin = "/oem/usr/share/iqfiles".
+sensor_bin = "/userdata/mabur/iq"   # here a DIRECTORY: the camera's rkaiq tuning files
+size = "1152x648"
+fps = 60
 slices = 1                      # slice split is not ported
 
 [record]
