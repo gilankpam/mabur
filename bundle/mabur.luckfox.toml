@@ -27,4 +27,5 @@ bitrate_max_kbps = 10000
 enable = false                  # not ported
 
 [msp]
-enable = false                  # needs a UART enabled in the board's device tree
+enable = true                   # the flight controller's OSD
+serial = "/dev/ttyS3"           # UART3: TX pin 12, RX pin 13. "/dev/ttyS4" is UART4: TX pin 11, RX pin 10

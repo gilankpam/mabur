@@ -1672,8 +1672,11 @@ TEST(full_bundle_values_are_builtin_defaults) {
 TEST(luckfox_bundle_loads) {
   const Config c = load_config(std::string(MABUR_BUNDLE_DIR) + "/mabur.luckfox.toml");
   CHECK(c.venc.core.fps == 60);
-  CHECK(c.venc.core.width == 1152 && c.venc.core.height == 648);
+  CHECK(c.venc.core.width == 1920 && c.venc.core.height == 1080);
   CHECK(c.venc.core.slices == 1);
+  CHECK(c.msp.enable);
+  CHECK(c.msp.serial == "/dev/ttyS3");
+  CHECK(!c.low_power.enable);
 }
 
 TEST(config_equality_sees_a_venc_field) {
