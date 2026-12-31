@@ -1632,8 +1632,10 @@ A video packet now carries 1, 2 or 4 FEC blocks of 1376, 680 or 332 B
 (before: always 4 of 332 B), and each frame's repairs cover only that
 frame. What changed for a recording or a comparison:
 
-- **RC_VERSION 21.** No field changes; the block size is read from the SBI
-  header. A drone and GS at different versions do not link.
+- **RC_VERSION 21.** The block size is read from the SBI header. Telem
+  gains `igi_floor` (sideport `drone.radio.igi_floor`); recordings before
+  it have no record of the drone's IGI floor. A drone and GS at different
+  versions do not link.
 - **Config.** The drone keys `fec.symbol_size`, `fec.window` and
   `fec.blocks_per_body` are removed; `fec.blocks_per_packet` (default 1) is
   new.

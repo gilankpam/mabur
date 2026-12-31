@@ -113,6 +113,7 @@ void agent_loop(RealMode& m) {
     if (ti.soc_temp_c == -128)  // SigmaStar: no thermal_zone
       ti.soc_temp_c = read_soc_temp_c_sigmastar();
     ti.cpu_pct = cpu_busy.sample();
+    ti.igi_floor = m.igi_floor_now.load(std::memory_order_relaxed);
 #ifdef MABUR_HAVE_VENC
     // link-rtt t3: pts-domain clock at telem build. Stays 0 (the
     // wire's "unavailable" sentinel) on host builds and when

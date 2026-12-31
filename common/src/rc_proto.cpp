@@ -70,7 +70,7 @@ constexpr size_t RCF_HEAD_LEN = 17;  // RC_VERSION 16: +snr_off (15)
 // DISC_LEN / DISC_ACK_LEN: the frozen bytes before the tag.
 constexpr size_t DISC_LEN = 10;
 constexpr size_t DISC_ACK_LEN = 16;
-constexpr size_t TELEM_LEN = 57;  // RC_VERSION 19: +chip_caps/width (54)
+constexpr size_t TELEM_LEN = 58;
 
 // magic(2) | ver | type | flags | counter(4) | sid | n | n * (first_seq(4) bitmap(4))
 constexpr size_t kNackFixedLen = 5 + 4 + 1 + 1;  // 11, INCLUDES the n byte at [10]
@@ -211,6 +211,7 @@ std::vector<uint8_t> pack_telem(const Telem& t) {
   put16(body, t.retx_refused);
   put16(body, t.chip_caps);
   body.push_back(t.width);
+  body.push_back(t.igi_floor);
 
   put_crc(body);
   return body;
@@ -253,6 +254,7 @@ std::optional<Telem> parse_telem(const uint8_t* buf, size_t len) {
   t.retx_refused = get16(buf, 52);
   t.chip_caps = get16(buf, 54);
   t.width = buf[56];
+  t.igi_floor = buf[57];
   return t;
 }
 

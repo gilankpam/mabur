@@ -268,8 +268,9 @@ TEST(telem_round_trip_and_golden) {
   t.rx_own = 13; t.rx_foreign = 14; t.rx_crcfail = 15;
   // VTX recorder status: state 2 (Error) | err 5 (LowSpace) << 2.
   t.rec_status = 0x16;
+  t.igi_floor = 0x28;
   auto wire = mabur::rc::pack_telem(t);
-  CHECK(wire.size() == 57 + 2);
+  CHECK(wire.size() == 58 + 2);
   CHECK(mabur::rc::frame_type(wire.data(), wire.size()) == mabur::rc::T_TELEM);
   auto back = mabur::rc::parse_telem(wire.data(), wire.size());
   REQUIRE(back.has_value());
@@ -294,12 +295,11 @@ TEST(telem_round_trip_and_golden) {
   CHECK(back->rec_status == 0x16);
   CHECK(back->nack_rx == 0 && back->retx_syms == 0 && back->retx_refused == 0);
   CHECK(back->chip_caps == 0 && back->width == 0);
+  CHECK(back->igi_floor == 0x28);
   // Golden pin: byte-exact wire so the format can never drift silently.
-  // Re-pinned for the RC_VERSION 20 -> 21 bump: the version byte and the
-  // CRC it feeds.
   const std::string GOLDEN =
       "43521504090201022d0034127766554433221100a0860100282307000000d2040200"
-      "333415163d48000d000e000f00160000000000000000002845";
+      "333415163d48000d000e000f0016000000000000000000280b95";
   CHECK(mtest::hex(wire) == GOLDEN);
   // Corrupt/truncate rejection, mirroring the disc_ack tests:
   auto trunc = wire; trunc.pop_back();
@@ -455,11 +455,11 @@ TEST(foreign_rc_version_predicate) {
 TEST(telem_ack_is_the_cal_active_bit_alone) {
   // The anchor never leaves the drone: the radio-ownership gate is flags
   // bit6 and nothing else (dropping the anchor shrank TELEM_LEN by one
-  // byte). TELEM_LEN is 57.
+  // byte). TELEM_LEN is 58.
   mabur::rc::Telem t;
   t.flags = 0x40;
   auto b = mabur::rc::pack_telem(t);
-  CHECK(b.size() == 57 + 2);  // body + crc16
+  CHECK(b.size() == 58 + 2);  // body + crc16
   auto got = mabur::rc::parse_telem(b.data(), b.size());
   REQUIRE(got.has_value());
   CHECK((got->flags & 0x40) != 0);
@@ -761,7 +761,7 @@ TEST(frozen_goldens) {
 TEST(telem_carries_caps_and_width) {
   Telem t; t.chip_caps = 0x000F; t.width = 40;
   auto w = pack_telem(t);
-  CHECK(w.size() == 57 + 2);
+  CHECK(w.size() == 58 + 2);
   auto p = parse_telem(w.data(), w.size());
   REQUIRE(p.has_value());
   CHECK(p->chip_caps == 0x000F);

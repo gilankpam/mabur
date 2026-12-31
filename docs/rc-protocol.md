@@ -127,7 +127,7 @@ Offsets in bytes. `tag` is 8 bytes; `crc` is u16.
 17 tag | 25 crc
 ```
 
-**Telem**, 59 B (untagged)
+**Telem**, 60 B (untagged)
 ```
 0 magic | 2 ver | 3 type=4 | 4 u8 flags | 5 u16 tlm_seq | 7 u8 state |
 8 u16 rcf_age_ms | 10 u16 rcf_seq_echo | 12 u64 pts_at_build | 20 u32 rcf_rx |
@@ -135,7 +135,7 @@ Offsets in bytes. `tag` is 8 bytes; `crc` is u16.
 34 u8 up_rssi[2] | 36 i8 up_snr[2] | 38 i8 soc_temp_c | 39 u16 cpu_busy_x100 |
 41 u16 rx_own | 43 u16 rx_foreign | 45 u16 rx_crcfail | 47 u8 rec_status |
 48 u16 nack_rx | 50 u16 retx_syms | 52 u16 retx_refused | 54 u16 chip_caps |
-56 u8 width | 57 crc
+56 u8 width | 57 u8 igi_floor | 58 crc
 ```
 
 - `state` is the drone's `RcAgent::State`: 0 BOOT, 1 RENDEZVOUS, 2 LINKED,
@@ -152,6 +152,10 @@ Offsets in bytes. `tag` is 8 bytes; `crc` is u16.
   - bit7: low-power (disarmed) mode.
 - `up_rssi` is raw: dBm = v − 110. `soc_temp_c` −128 and `cpu_busy_x100`
   65535 mean unavailable.
+- `igi_floor` is the 40 MHz IGI floor the drone's radio holds now, the raw
+  register value: the image's start (0x22 on the 8812EU, 0x26 on the
+  8812CU) or the level the IGI floor watchdog raised it to, up to 0x35.
+  A higher floor makes the drone hear a weak uplink less well.
 
 **NACK**, 21 + 8·n B
 ```

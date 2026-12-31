@@ -93,6 +93,7 @@ rc::Telem make_telem(uint16_t tlm_seq, const TelemInputs& in) {
       in.cpu_pct ? saturate<uint16_t>(std::lround(std::clamp(*in.cpu_pct, 0.0, 100.0) * 100.0))
                  : 65535;
   t.rec_status = in.rec_status;
+  t.igi_floor = in.igi_floor;
   return t;
 }
 

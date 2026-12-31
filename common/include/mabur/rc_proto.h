@@ -298,6 +298,11 @@ struct Telem {
   // The drone's CAP_* bits and live radio width, every period.
   uint16_t chip_caps = 0;
   uint8_t width = 0;
+
+  // The 40 MHz IGI floor the drone's radio holds now, raw register value:
+  // the image's start, or the level the IGI floor watchdog raised it to.
+  // A higher floor makes the drone hear a weak uplink less well.
+  uint8_t igi_floor = 0;
 };
 
 // Calibration indices: relative to the chip's own per-channel TXAGC anchor,
