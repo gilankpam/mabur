@@ -5,8 +5,10 @@ encoder driven through Rockchip's media libraries instead of SigmaStar's.
 The link, the radio driver and the protocol are the same code, so the ground
 station needs no change beyond matching `RC_VERSION`.
 
-**Status: the camera and encoder run on a real board, the radio has not been
-tried.** On a Luckfox Pico Mini B with the vendor's 5.10.110 image, `maburcam`
+**Status: camera, encoder and radio run on a real board and link to the ground
+station; a proof of concept, not flown.** With an 8812EU on the firmware image
+below, the link carries 60 fps at 20 to 27 Mbps from the encoder on MCS4 at
+40 MHz with about 65 % of the core busy (about 48 % at 5 Mbps). On a Luckfox Pico Mini B with the vendor's 5.10.110 image, `maburcam`
 gives 1152x648 at a steady 60.0 fps, 6 ms from capture to encoded frame, about
 20 % of the core and 10 MB of memory available. The picture is clean and a shade
 bluer than the full-size mode. With generated pictures the encoder holds 1 to
@@ -94,7 +96,8 @@ commit `6a7f87806f` (July 2024).
 `firmware/` builds a small image for the Mini B like it does for the other
 drones (OpenIPC's buildroot, its `rockchip-rv1106` kernel, `maburd`), in place
 of the vendor's with its Samba and Python. It boots, and on it
-`maburcam` gives the same steady 60 fps at 19 % of the core. The radio has not been tried on it.
+`maburcam` gives the same steady 60 fps at 19 % of the core. With `maburd`
+running, 13 MB of memory is available in either 60 fps mode.
 
     export LUCKFOX_SDK=<luckfox-pico on main>
     tools/build-luckfox.sh && tools/build-luckfox-sc3336.sh
@@ -121,8 +124,24 @@ What is particular about it:
 - **The USB port does one thing at a time.** At boot it is a network card to the
   computer: `ssh root@192.168.77.1`, which asks for a new password the first
   time. It is a serial port too, with the kernel's boot messages and a login.
-  `usb-host` gives the port to the radio and starts `maburd`; a power cycle
-  brings ssh back. `maburd` therefore does not start by itself yet.
+  If no computer has set the port up 10 s after `S95radio` runs, `usb-host` gives
+  it to the radio and starts `maburd`. To get ssh back, plug it into a computer
+  and power-cycle it. Do not switch back by writing to `otg_mode`: the kernel can
+  crash.
+- **Radio register transfers go one at a time.** This build sets devourer's
+  `usb.ctrl_batch` off (`real_mode.cpp`). Sent back to back, as on the other
+  drones, they stop an 8812EU answering on this board's USB host, and it then
+  stays at full speed until its 5 V is cut.
+- **8812EU and 8812CU radios.** The CU has not linked yet. A CU stick that comes up as a driver disk
+  (`0bda:1a2b`) is ejected by `maburd`, which finds the radio on its next start.
+- **The serial pins are the way in while the radio has the port.** 115200 baud,
+  3.3 V: pin 4 is the board's TX, pin 5 its RX, pin 2 ground. `ttyFIQ0` has to be
+  the only `console=` in `env.img`: U-Boot keeps just the first, and with the
+  USB serial port as console and no computer reading it, the start-up scripts
+  block for good.
+- **Pin 1 is the USB port's own 5 V, without a diode between.** It can power the
+  board and the radio while the port is in use, but never with a computer
+  plugged into the port as well.
 - The 60 fps camera driver and its tuning files are included:
   `maburcam /etc/mabur.toml` is the camera test.
 
@@ -206,8 +225,7 @@ idle, because Linux cannot use what is reserved.
 
 ## Open questions for the bench
 
-- CPU: does one core carry FEC, USB and the ISP's exposure loop at 60 fps, and
-  up to which bitrate?
+- CPU above 27 Mbps, and on rungs other than MCS4 at 40 MHz.
 - Memory left at 1920x1080 and 30 fps. The stock app saves some with a wrapped line
   buffer and shared reference buffers; neither is used here.
 - Glass-to-glass latency. The camera alone adds up to 17 ms at 60 fps, 33 ms at 30.

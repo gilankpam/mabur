@@ -68,13 +68,13 @@ export PKG_CONFIG_LIBDIR="$LUCKFOX_STAGING/lib/pkgconfig" PKG_CONFIG_SYSROOT_DIR
 # devourer includes <libusb-1.0/libusb.h>, the .pc file only gives its subdir.
 export CPATH="$LUCKFOX_STAGING/include"
 
-# Same radio selection as tools/build-arm.sh: the 8812EU only.
+# Radios: the 8812EU, as in tools/build-arm.sh, and the 8812CU.
 cmake -S . -B build-luckfox -DCMAKE_TOOLCHAIN_FILE=cmake/arm-luckfox.cmake \
   -DCMAKE_BUILD_TYPE=Release -DMABUR_BUILD_TESTS=OFF -DMABUR_BUILD_LINKBENCH=OFF \
   -DMABUR_VENC=rkmpi -DMABUR_BOARD=rv1103_fpv_luckfox-pico-mini-b \
   -DCMAKE_AR="$VENDOR/bin/$TRIPLE-ar" -DCMAKE_RANLIB="$VENDOR/bin/$TRIPLE-ranlib" \
   -DDEVOURER_JAGUAR1=OFF -DDEVOURER_8814=OFF -DDEVOURER_JAGUAR2_8822B=OFF \
-  -DDEVOURER_JAGUAR2_8821C=OFF -DDEVOURER_JAGUAR3_8822C=OFF \
+  -DDEVOURER_JAGUAR2_8821C=OFF -DDEVOURER_JAGUAR3_8822C=ON \
   -DDEVOURER_JAGUAR3_8822E=ON -DDEVOURER_8733B=OFF -DDEVOURER_KESTREL_8852B=OFF \
   -DDEVOURER_KESTREL_8852C=OFF -DDEVOURER_LOG_MAX_LEVEL=WARN
 cmake --build build-luckfox -j"$(nproc)" --target maburd maburcam

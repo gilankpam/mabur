@@ -1,12 +1,17 @@
 #!/bin/sh
 # Hand the USB port to the radio and start maburd. This ends the ssh session
 # over USB; a reboot or power cycle brings it back. The radio needs its own 5 V.
+# Do not switch back by hand: the kernel can crash on the closed serial port.
 [ -f /etc/mabur.key ] || { echo "no /etc/mabur.key: copy the pairing key first" >&2; exit 1; }
 echo "switching the port to the radio in 2 s; power-cycle to get ssh back"
 (
 	trap '' HUP
 	sleep 2
 	echo host > /sys/devices/platform/ff3e0000.usb2-phy/otg_mode
+	sleep 1
+	# The kernel does not switch until the login on the USB serial port lets go.
+	# Unplugging a computer does that; without one, nothing else would.
+	killall getty
 	sleep 2
 	/etc/init.d/mabur start
 ) > /tmp/usb-host.log 2>&1 < /dev/null &

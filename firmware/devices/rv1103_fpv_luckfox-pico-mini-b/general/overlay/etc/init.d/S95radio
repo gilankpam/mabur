@@ -1,0 +1,13 @@
+#!/bin/sh
+# No computer on the USB port: the port is for the radio, start the link.
+# A computer sets the port up within a few seconds of the board's boot.
+[ "$1" = start ] || exit 0
+(
+	i=0
+	while [ $i -lt 10 ]; do
+		[ "$(cat /sys/class/udc/*/state)" = configured ] && exit
+		sleep 1
+		i=$((i + 1))
+	done
+	usb-host
+) > /dev/null 2>&1 < /dev/null &

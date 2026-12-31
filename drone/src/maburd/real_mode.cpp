@@ -531,6 +531,12 @@ int run_real_mode(const Config& cfg, uint8_t start_ch, const std::string& cfg_pa
   // chip's queue, which the IGI floor watchdog judges with that in mind.
   dev_cfg.tx.data_inflight = 2;
   dev_cfg.usb.rx_zerocopy = false;
+#ifdef MABUR_VENC_RKMPI
+  // The RV1103's USB host breaks the radio when register transfers are sent
+  // back to back: the chip stops answering and stays at full speed until its
+  // 5 V is cut. One transfer at a time costs start-up time and slower hops.
+  dev_cfg.usb.ctrl_batch = false;
+#endif
 
   WiFiDriver wifi_driver{logger};
   // mabur drives Realtek-only controls (TX-power tables, FastRetune, the

@@ -10,7 +10,7 @@ case "$1" in
 	start)
 		echo "Starting USB network..."
 		echo peripheral > $MODE
-		(while :; do getty -L ttyGS0 115200 vt100; sleep 1; done) > /dev/null 2>&1 < /dev/null &
+		(while [ -c /dev/ttyGS0 ]; do getty -L ttyGS0 115200 vt100; sleep 1; done) > /dev/null 2>&1 < /dev/null &
 		ifconfig usb0 192.168.77.1 netmask 255.255.255.0 up || exit 1
 		cat > /tmp/udhcpd.conf <<-END
 			start 192.168.77.10
