@@ -46,43 +46,6 @@ MspSourceCfg to_msp_source_cfg(const MspCfg& m) {
   return c;
 }
 
-namespace {
-
-// Some RTL8812CU sticks come up as a disk with the Windows driver on it
-// (0bda:1a2b) and turn into the radio when that disk is ejected.
-void eject_driver_disk(libusb_context* ctx) {
-  libusb_device_handle* h = libusb_open_device_with_vid_pid(ctx, 0x0bda, 0x1a2b);
-  if (!h) return;
-  libusb_set_auto_detach_kernel_driver(h, 1);
-  uint8_t out = 0, in = 0;
-  libusb_config_descriptor* cd = nullptr;
-  if (libusb_get_active_config_descriptor(libusb_get_device(h), &cd) == 0) {
-    const libusb_interface_descriptor& i = cd->interface[0].altsetting[0];
-    for (int n = 0; n < i.bNumEndpoints; ++n) {
-      const uint8_t a = i.endpoint[n].bEndpointAddress;
-      (a & LIBUSB_ENDPOINT_IN ? in : out) = a;
-    }
-    libusb_free_config_descriptor(cd);
-  }
-  int rc = libusb_claim_interface(h, 0);
-  // USB mass-storage command wrappers: allow medium removal, then stop + eject.
-  uint8_t cbw[2][31] = {{'U', 'S', 'B', 'C', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0x1e},
-                        {'U', 'S', 'B', 'C', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0x1b, 0, 0, 0, 2}};
-  for (auto& c : cbw) {
-    if (rc != 0) break;
-    int n = 0;
-    rc = libusb_bulk_transfer(h, out, c, sizeof c, &n, 1000);
-    // The status may never arrive: the stick is already leaving the bus.
-    uint8_t csw[13];
-    libusb_bulk_transfer(h, in, csw, sizeof csw, &n, 1000);
-  }
-  std::fprintf(stderr, "radio is in driver-disk mode (0bda:1a2b), eject sent: %s\n",
-               libusb_error_name(rc));
-  libusb_close(h);
-}
-
-}  // namespace
-
 uint16_t open_usb_and_get_pid(uint16_t vid, uint16_t configured_pid,
                               libusb_context* ctx, libusb_device_handle** out_handle) {
   std::vector<uint16_t> pids;
@@ -102,8 +65,6 @@ uint16_t open_usb_and_get_pid(uint16_t vid, uint16_t configured_pid,
       return pid;
     }
   }
-  // Not waited for: the init script starts maburd again in 2 s.
-  eject_driver_disk(ctx);
   *out_handle = nullptr;
   return 0;
 }

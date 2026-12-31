@@ -132,8 +132,7 @@ What is particular about it:
   `usb.ctrl_batch` off (`real_mode.cpp`). Sent back to back, as on the other
   drones, they stop an 8812EU answering on this board's USB host, and it then
   stays at full speed until its 5 V is cut.
-- **8812EU and 8812CU radios.** The CU has not linked yet. A CU stick that comes up as a driver disk
-  (`0bda:1a2b`) is ejected by `maburd`, which finds the radio on its next start.
+- **8812EU and 8812CU radios.** The CU has not linked yet.
 - **The serial pins are the way in while the radio has the port.** 115200 baud,
   3.3 V: pin 4 is the board's TX, pin 5 its RX, pin 2 ground. `ttyFIQ0` has to be
   the only `console=` in `env.img`: U-Boot keeps just the first, and with the
