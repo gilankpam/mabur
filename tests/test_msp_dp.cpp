@@ -110,4 +110,99 @@ TEST(serialize_snapshot_truncates_under_tight_budget) {
   CHECK(snap.size() <= 8);
 }
 
+TEST(osd_canvas_request_and_decoder) {
+  std::vector<uint8_t> req;
+  msp_append_osd_canvas_request(req);
+  const std::vector<uint8_t> want = {0x24, 0x4D, 0x3C, 0x00, 0xBD, 0xBD};
+  CHECK(req == want);
+
+  MspParser parser;
+  std::vector<uint8_t> reply = {'$', 'M', '>', 2, 189, 53, 20, static_cast<uint8_t>(2 ^ 189 ^ 53 ^ 20)};
+  auto msgs = parser.feed(reply.data(), reply.size());
+  REQUIRE(msgs.size() == 1);
+  auto sz = msp_osd_canvas(msgs[0]);
+  REQUIRE(sz.has_value());
+  CHECK(sz->first == 53);
+  CHECK(sz->second == 20);
+
+  MspMessage bad;
+  bad.cmd = 182;
+  bad.payload = {53, 20};
+  CHECK(!msp_osd_canvas(bad).has_value());
+  bad.cmd = 189;
+  bad.payload = {53};
+  CHECK(!msp_osd_canvas(bad).has_value());
+  bad.payload = {0, 20};
+  CHECK(!msp_osd_canvas(bad).has_value());
+  bad.payload = {65, 20};
+  CHECK(!msp_osd_canvas(bad).has_value());
+  bad.payload = {53, 33};
+  CHECK(!msp_osd_canvas(bad).has_value());
+}
+
+TEST(osd_canvas_resizes_hd_screen_and_roundtrips) {
+  MspScreen a;
+  MspParser parser;
+  std::vector<uint8_t> cv = {'$', 'M', '>', 2, 189, 53, 20, static_cast<uint8_t>(2 ^ 189 ^ 53 ^ 20)};
+  for (auto& m : parser.feed(cv.data(), cv.size())) CHECK(a.apply(m) == false);
+  CHECK(a.cols() == 53);
+  CHECK(a.rows() == 20);
+
+  // Subsequent SET_OPTIONS with hd_option=1 preserves the learned HD canvas.
+  auto opt = msp_frame(182, {5, 0, 1});
+  for (auto& m : parser.feed(opt.data(), opt.size())) a.apply(m);
+  CHECK(a.cols() == 53);
+  CHECK(a.rows() == 20);
+
+  auto draw = dp_draw_string(19, 51, 0, "HI");
+  for (auto& m : parser.feed(draw.data(), draw.size())) a.apply(m);
+  CHECK(a.cell(19, 51) == 'H');
+  CHECK(a.cell(19, 52) == 'I');
+
+  bool trunc = false;
+  auto snap = a.serialize_snapshot(4096, &trunc);
+  CHECK(trunc == false);
+
+  MspScreen b;
+  MspParser p2;
+  for (auto& m : p2.feed(snap.data(), snap.size())) b.apply(m);
+  CHECK(b.cols() == 53);
+  CHECK(b.rows() == 20);
+  CHECK(b.cell(19, 51) == 'H');
+  CHECK(b.cell(19, 52) == 'I');
+}
+
+TEST(osd_canvas_preserves_sd_and_60x22_modes) {
+  MspScreen a;
+  MspParser parser;
+  std::vector<uint8_t> cv = {'$', 'M', '>', 2, 189, 53, 20, static_cast<uint8_t>(2 ^ 189 ^ 53 ^ 20)};
+  for (auto& m : parser.feed(cv.data(), cv.size())) a.apply(m);
+  CHECK(a.cols() == 53);
+  CHECK(a.rows() == 20);
+
+  auto sd = msp_frame(182, {5, 0, 0});
+  for (auto& m : parser.feed(sd.data(), sd.size())) a.apply(m);
+  CHECK(a.cols() == 30);
+  CHECK(a.rows() == 16);
+
+  bool trunc = false;
+  auto snap = a.serialize_snapshot(4096, &trunc);
+  CHECK(trunc == false);
+  MspScreen b;
+  MspParser p2;
+  for (auto& m : p2.feed(snap.data(), snap.size())) b.apply(m);
+  CHECK(b.cols() == 30);
+  CHECK(b.rows() == 16);
+
+  auto hd60 = msp_frame(182, {5, 0, 3});
+  for (auto& m : parser.feed(hd60.data(), hd60.size())) a.apply(m);
+  CHECK(a.cols() == 60);
+  CHECK(a.rows() == 22);
+
+  auto hd1 = msp_frame(182, {5, 0, 1});
+  for (auto& m : parser.feed(hd1.data(), hd1.size())) a.apply(m);
+  CHECK(a.cols() == 53);
+  CHECK(a.rows() == 20);
+}
+
 MTEST_MAIN
