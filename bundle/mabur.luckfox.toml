@@ -10,6 +10,10 @@ key_file = "/etc/mabur.key"     # pairing key; same file on the ground station
 [venc]
 # 60 fps needs the patched sc3336.ko. The stock driver gives 30 fps: then set
 # fps = 30, size up to "1920x1080", sensor_bin = "/oem/usr/share/iqfiles".
+# 1920x1080 at 60 fps is the centre of the picture, not all of it: set
+# size = "1920x1080", sensor_bin to the iq-1080 (on the image iqfiles-1080)
+# folder, and [encoder] bitrate_max_kbps = 10000. Above that the one core
+# cannot keep up and the link falls to 30 fps.
 sensor_bin = "/userdata/mabur/iq"   # here a DIRECTORY: the camera's rkaiq tuning files
 size = "1152x648"
 fps = 60

@@ -36,12 +36,14 @@
 #define GET_STREAM_TIMEOUT_MS 200
 #define NO_FRAME_FAULT_US 5000000u
 
-/* The SC3336's modes, slowest first; both show the full field of view. The
- * second is 2x2 binned and needs the driver patch next to this file. */
+/* The SC3336's modes, the first that fits is used. The second is 2x2 binned,
+ * the third the centre of the picture; both need the driver patch next to
+ * this file. */
 typedef struct {
 	uint32_t w, h, fps;
 } SensorMode;
-static const SensorMode kModes[] = {{2304, 1296, 30}, {1152, 648, 60}};
+static const SensorMode kModes[] = {
+	{2304, 1296, 30}, {1152, 648, 60}, {1920, 1080, 60}};
 #define N_MODES (sizeof(kModes) / sizeof(kModes[0]))
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -374,20 +376,16 @@ static int cfg_ok(const VencCfg *cfg)
 {
 	size_t i = 0;
 
-	while (i < N_MODES && kModes[i].fps < cfg->fps)
+	while (i < N_MODES && (kModes[i].fps < cfg->fps || kModes[i].w < cfg->width ||
+			       kModes[i].h < cfg->height))
 		i++;
 	if (i == N_MODES) {
-		fprintf(stderr, "ERROR: venc.fps %u: this camera gives %u at most\n",
-			(unsigned)cfg->fps, (unsigned)kModes[N_MODES - 1].fps);
+		fprintf(stderr, "ERROR: venc: this camera has no mode for %ux%u at "
+			"%u fps (2304x1296 at 30, 1920x1080 at 60)\n",
+			(unsigned)cfg->width, (unsigned)cfg->height, (unsigned)cfg->fps);
 		return 0;
 	}
 	g_mode = kModes[i];
-	if (cfg->width > g_mode.w || cfg->height > g_mode.h) {
-		fprintf(stderr, "ERROR: venc.size: this camera gives %ux%u at most "
-			"at %u fps\n", (unsigned)g_mode.w, (unsigned)g_mode.h,
-			(unsigned)cfg->fps);
-		return 0;
-	}
 	if (cfg->slices > 1) {
 		fprintf(stderr, "ERROR: venc.slices must be 1 on this board\n");
 		return 0;

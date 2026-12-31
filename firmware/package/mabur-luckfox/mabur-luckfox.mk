@@ -21,6 +21,8 @@ define MABUR_LUCKFOX_INSTALL_TARGET_CMDS
 	mv $(TARGET_DIR)/oem/usr/lib/ld-uClibc.so.0 $(TARGET_DIR)/lib/ld-uClibc.so.0
 	ln -sf ld-uClibc.so.0 $(TARGET_DIR)/lib/ld-uClibc.so.1
 	$(INSTALL) -m 0644 -t $(TARGET_DIR)/usr/share/iqfiles $(@D)/iq/*
+	$(INSTALL) -m 0755 -d $(TARGET_DIR)/usr/share/iqfiles-1080
+	$(INSTALL) -m 0644 -t $(TARGET_DIR)/usr/share/iqfiles-1080 $(@D)/iq-1080/*
 	$(INSTALL) -m 0644 -D $(@D)/hpmcu_wrap.bin $(TARGET_DIR)/lib/firmware/hpmcu_wrap.bin
 	$(INSTALL) -m 0755 -D $(MABUR_SRC_DIR)/bundle/S96mabur $(TARGET_DIR)/etc/init.d/mabur
 	$(INSTALL) -m 0644 -D $(MABUR_SRC_DIR)/bundle/mabur.luckfox.toml $(TARGET_DIR)/etc/mabur.toml

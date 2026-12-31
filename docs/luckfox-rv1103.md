@@ -30,18 +30,40 @@ behind it: `star6e` (default) or `rkmpi`, which is
 | mirror / flip, a rebuild over MAVLink | `qp_delta`, `max_ipprop`, `min_iqp`, `superframe_p_pct`, `intra_refresh_*`, ROI: ignored, and said so at boot |
 | frame timestamps and `enc_us` | phase lock, snapshot, the SD recorder |
 
-`venc.fps` picks the camera mode. Both show the full field of view:
+`venc.fps` and `venc.size` pick the camera mode, the first row that fits:
 
-| `venc.fps` | Camera mode | `venc.size` up to | Camera driver |
-|---|---|---|---|
-| up to 30 | 2304x1296 at 30 fps (25 on the 5.10.110 image) | 2304x1296 | stock |
-| 31 to 60 | 1152x648 at 60 fps, 2x2 binned | 1152x648 | patched `sc3336.ko` |
+| `venc.fps` | `venc.size` up to | Camera mode | Field of view | Camera driver |
+|---|---|---|---|---|
+| up to 30 | 2304x1296 | 2304x1296 at 30 fps (25 on the 5.10.110 image) | full | stock |
+| 31 to 60 | 1152x648 | 1152x648 at 60 fps, 2x2 binned | full | patched `sc3336.ko` |
+| 31 to 60 | 1920x1080 | 1920x1080 at 60 fps, a window | the centre 83 % each way | patched `sc3336.ko` |
 
 The 60 fps mode is `drone/venc_rkmpi/sc3336-60fps.patch`. The SC3336's vendor
 driver has no such mode, so the patch takes it from the sister chip's
 (SC3336P): the registers that differ between that chip's full-size and binned
 modes, put on the SC3336's own 30 fps table. The clocks agree (51 MHz over
 1280 x 664 is 60.0 fps) and the sensor delivers that rate.
+
+The 1920x1080 mode is in the same patch and is no vendor mode either: the
+sensor is rated for 30 fps at full size, and this mode reads its rows 1.7 times
+faster. It is the 30 fps table with a centred window, 1160 lines a frame, and
+both sensor clocks multiplied by 29/17: the pixel clock from 51 to 87 MHz, the
+link from 510 to 870 Mbit/s a lane. The two must move together; with only the
+pixel clock raised the picture is shifted sideways and its edges are jagged. On
+one sensor, in a bright room and with the camera still, the picture is as clean
+as the 30 fps mode's and the frame rate a steady 60.0. The mode needs three
+settings:
+
+- `venc.sensor_bin` pointing at its own tuning files: `out/luckfox/iq-1080`,
+  on the image `/usr/share/iqfiles-1080`. They use the full picture's lens
+  shading table on the window, which is a little too strong at its corners.
+- 20 MB of camera memory, so `rk_dma_heap_cma=24M` on the kernel command line,
+  which the image has. With 12M the encoder channel is not created.
+- `encoder.bitrate_max_kbps = 10000`. Capture to encoded frame takes 30 ms in
+  this mode and the one core is busier. Above about 12 Mbit/s the TX queue backs up, the congestion shed
+  ([`link-adaptation.md`](link-adaptation.md)) drops the droppable frames and
+  the ground station shows 30 fps. At 10 Mbit/s the link holds 60 fps on MCS4 at
+  40 MHz with about 60 % of the core busy.
 
 The encoder does not mark its droppable frames in the stream the way the link
 reads them; it reports them beside it (`enRefType`). `publish()` sets the NAL
@@ -55,7 +77,7 @@ On one core it pins nothing and leaves the TX writer at normal priority.
     git clone --depth 1 https://github.com/LuckfoxTECH/luckfox-pico
     export LUCKFOX_SDK=$PWD/luckfox-pico
     tools/build-luckfox.sh          # -> out/luckfox/maburd, maburcam
-    tools/build-luckfox-sc3336.sh   # -> out/luckfox/sc3336.ko, iq/ (60 fps)
+    tools/build-luckfox-sc3336.sh   # -> out/luckfox/sc3336.ko, iq/, iq-1080/ (60 fps)
 
 The SDK's GCC 8.3 cannot compile mabur, so the first run builds GCC 13 over
 the SDK's own sysroot. Only the SDK's `tools/linux/toolchain/`, `media/`,
@@ -72,8 +94,7 @@ commit `6a7f87806f` (July 2024).
 `firmware/` builds a small image for the Mini B like it does for the other
 drones (OpenIPC's buildroot, its `rockchip-rv1106` kernel, `maburd`), in place
 of the vendor's with its Samba and Python. It boots, and on it
-`maburcam` gives the same steady 60 fps at 19 % of the core with 28 MB of memory
-available. The radio has not been tried on it.
+`maburcam` gives the same steady 60 fps at 19 % of the core. The radio has not been tried on it.
 
     export LUCKFOX_SDK=<luckfox-pico on main>
     tools/build-luckfox.sh && tools/build-luckfox-sc3336.sh
@@ -86,7 +107,7 @@ Use a `FIRMWARE_DIR` no ssc338q board was built in. In
 |---|---|---|
 | `boot.img` | mtd3 `boot`, 4 MB | kernel and device tree |
 | `rootfs.ubi.rv1103` | mtd4 `oem`, 30 MB | the system (read-only squashfs) and a volume for settings |
-| `env.img` | mtd0 `env` | the kernel command line: root on mtd4, camera reservation 12 MB instead of 24 |
+| `env.img` | mtd0 `env` | the kernel command line: root on mtd4, camera reservation 24 MB |
 
 U-Boot and the partition table stay the vendor's. So does the vendor's root
 filesystem in mtd6: with mtd0, mtd3 and mtd4 saved first, writing those three
@@ -102,7 +123,7 @@ What is particular about it:
   time. It is a serial port too, with the kernel's boot messages and a login.
   `usb-host` gives the port to the radio and starts `maburd`; a power cycle
   brings ssh back. `maburd` therefore does not start by itself yet.
-- The 60 fps camera driver and its tuning file are included:
+- The 60 fps camera driver and its tuning files are included:
   `maburcam /etc/mabur.toml` is the camera test.
 
 **`rockit.ko` must be loaded with the helper processor's firmware**
@@ -180,7 +201,7 @@ What to read in the output, in order:
 
 If channel creation fails, suspect memory: the image reserves 24 MB for camera
 and encoder buffers (`RK_BOOTARGS_CMA_SIZE`, `rk_dma_heap_cma=` on the kernel
-command line). The 1152x648 mode uses 8.1 MB of it at its peak; the rest is
+command line). The 1152x648 mode uses 8.1 MB of it at its peak and the 1920x1080 mode 20 MB; the rest is
 idle, because Linux cannot use what is reserved.
 
 ## Open questions for the bench
@@ -190,3 +211,5 @@ idle, because Linux cannot use what is reserved.
 - Memory left at 1920x1080 and 30 fps. The stock app saves some with a wrapped line
   buffer and shared reference buffers; neither is used here.
 - Glass-to-glass latency. The camera alone adds up to 17 ms at 60 fps, 33 ms at 30.
+- The 1920x1080 mode in low light, with the camera moving, on a second
+  sensor, and for longer than a few minutes.
