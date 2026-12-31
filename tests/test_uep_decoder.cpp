@@ -76,7 +76,7 @@ static std::map<int, std::vector<std::string>> fixture_by_stream() {
 // (see test_uep.cpp), so the decoder is exercised against its own encoder's
 // output, same as the drone/GS pairing on air.
 static std::vector<UepBody> encode_fixture_bodies() {
-  UepEncoder enc(vec_layers(), /*flush_ms=*/1'000'000'000ULL);
+  UepEncoder enc(vec_layers());
   std::vector<UepBody> bodies;
   auto frames = fixture_frames();
   for (size_t i = 0; i < frames.size(); ++i) {
@@ -84,7 +84,6 @@ static std::vector<UepBody> encode_fixture_bodies() {
     for (auto& b : enc.add_frame(frames[i].stream_id(), unit.data(), unit.size(), 0))
       bodies.push_back(std::move(b));
   }
-  for (auto& b : enc.flush_all()) bodies.push_back(std::move(b));
   return bodies;
 }
 
@@ -133,7 +132,7 @@ TEST(layer_stats_expose_recovered_arrived) {
   // keeps this test deterministic and independent of the fixture's own
   // TRAIL_R/TRAIL_N mix (which does now include genuine sid-1 material,
   // see tests/fixtures/frame_stream.bin / gen_vectors.py).
-  UepEncoder enc(vec_layers(), /*flush_ms=*/1'000'000'000ULL);
+  UepEncoder enc(vec_layers());
   std::vector<UepBody> bodies;
   auto frames = fixture_frames();
   for (size_t i = 0; i < frames.size(); ++i) {
@@ -141,7 +140,6 @@ TEST(layer_stats_expose_recovered_arrived) {
     for (auto& b : enc.add_frame(1, unit.data(), unit.size(), 0))
       bodies.push_back(std::move(b));
   }
-  for (auto& b : enc.flush_all()) bodies.push_back(std::move(b));
 
   UepDecoder dec(vec_layers());
   std::vector<uint8_t> held;
@@ -165,7 +163,7 @@ TEST(take_episodes_drains_a_layers_loss_episodes) {
   // it carried never arrive directly, so the layer books one episode
   // (fec.log gauge) whose missing count is recovered + abandoned, and a
   // second drain returns nothing.
-  UepEncoder enc(vec_layers(), /*flush_ms=*/1'000'000'000ULL);
+  UepEncoder enc(vec_layers());
   std::vector<UepBody> bodies;
   auto frames = fixture_frames();
   for (size_t i = 0; i < frames.size(); ++i) {
@@ -173,7 +171,6 @@ TEST(take_episodes_drains_a_layers_loss_episodes) {
     for (auto& b : enc.add_frame(1, unit.data(), unit.size(), 0))
       bodies.push_back(std::move(b));
   }
-  for (auto& b : enc.flush_all()) bodies.push_back(std::move(b));
   UepDecoder dec(vec_layers(), /*seq_horizon=*/16);
   bool dropped = false;
   size_t n1 = 0;
@@ -252,7 +249,7 @@ struct AttribRun {
 AttribRun run_transition_sim(const std::set<int>& drop_frames, int transition_at,
                              bool use_attrib) {
   auto layers = layers_for(/*symbol_size=*/64, /*window=*/8);
-  UepEncoder enc(layers, /*flush_ms=*/15);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
   const uint8_t mcs_old = 5, mcs_new = 4;
   std::mt19937 rng(42);
@@ -276,12 +273,6 @@ AttribRun run_transition_sim(const std::set<int>& drop_frames, int transition_at
         r.frag_bytes.push_back(f.frag);
     }
     now += 5;
-    auto flushed = enc.poll(now);
-    for (auto& b : flushed) {
-      if (drop_frames.count(i)) continue;
-      for (auto& f : dec.add_body(b.body.data(), b.body.size(), now, mcs))
-        r.frag_bytes.push_back(f.frag);
-    }
   }
   const auto st = dec.stats(1);
   r.abandoned = st.syms_abandoned;
@@ -319,7 +310,7 @@ TEST(uep_attrib_same_mcs_transition_plain_fallback) {
   // not open (plain highest-seen watermark), pre-transition loss below the
   // snapshot still books stale.
   auto layers = layers_for(64, 8);
-  UepEncoder enc(layers, 15);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
   std::mt19937 rng(42);
   uint64_t now = 1000;
@@ -329,8 +320,6 @@ TEST(uep_attrib_same_mcs_transition_plain_fallback) {
     for (auto& b : bodies)
       if (!drop) dec.add_body(b.body.data(), b.body.size(), now, mcs);
     now += 5;
-    for (auto& b : enc.poll(now))
-      if (!drop) dec.add_body(b.body.data(), b.body.size(), now, mcs);
   };
   dec.mark_transition(1, 5, now);            // establishes expected mcs 5
   for (int i = 0; i < 40; ++i) feed(i, i >= 35 && i <= 36, 5);
@@ -343,7 +332,7 @@ TEST(uep_attrib_same_mcs_transition_plain_fallback) {
 
 TEST(uep_attrib_expiry_disarms) {
   auto layers = layers_for(64, 8);
-  UepEncoder enc(layers, 15);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
   std::mt19937 rng(42);
   uint64_t now = 1000;
@@ -359,9 +348,6 @@ TEST(uep_attrib_expiry_disarms) {
       if (!(i >= 40 && i <= 42))
         dec.add_body(b.body.data(), b.body.size(), now, 5);
     now += 5;
-    for (auto& b : enc.poll(now))
-      if (!(i >= 40 && i <= 42))
-        dec.add_body(b.body.data(), b.body.size(), now, 5);
   }
   const auto st = dec.stats(1);
   CHECK(st.syms_abandoned > 0);
@@ -402,7 +388,7 @@ TEST(uep_attrib_current_loss_first_booking_never_suppressed) {
 // the wrong moment.
 TEST(uep_attrib_expiry_guard_no_underflow) {
   auto layers = layers_for(64, 8);
-  UepEncoder enc(layers, 15);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
   std::mt19937 rng(42);
   uint64_t now = 500;
@@ -415,7 +401,6 @@ TEST(uep_attrib_expiry_guard_no_underflow) {
     auto bodies = enc.add_frame(1, unit.data(), unit.size(), now);
     for (auto& b : bodies) dec.add_body(b.body.data(), b.body.size(), add_body_ms, mcs);
     now += 5;
-    for (auto& b : enc.poll(now)) dec.add_body(b.body.data(), b.body.size(), add_body_ms, mcs);
   };
   // 1 ms BEFORE the arm stamp (now_ms=1999 < bnd_arm_ms=2000), old MCS ->
   // kPre-classifiable. Must NOT disarm the boundary.
@@ -448,7 +433,7 @@ TEST(layer_stats_carry_arrival_counters) {
   // arr_arrived tracks arr_expected exactly throughout). Body #5 arrives
   // after the anchor is already set, so its seqs pass the settle line as
   // genuinely-missing while the rest of the fixture plays through.
-  UepEncoder enc(vec_layers(), /*flush_ms=*/1'000'000'000ULL);
+  UepEncoder enc(vec_layers());
   std::vector<UepBody> bodies;
   auto frames = fixture_frames();
   for (size_t i = 0; i < frames.size(); ++i) {
@@ -456,7 +441,6 @@ TEST(layer_stats_carry_arrival_counters) {
     for (auto& b : enc.add_frame(1, unit.data(), unit.size(), 0))
       bodies.push_back(std::move(b));
   }
-  for (auto& b : enc.flush_all()) bodies.push_back(std::move(b));
 
   UepDecoder live(vec_layers());
   std::vector<uint8_t> held;
@@ -500,7 +484,7 @@ TEST(layer_stats_arr_stale_split_follows_transition) {
   // at 0/0 throughout). Pin them to DIFFERENT values via a real transition,
   // mirroring uep_attrib_same_mcs_transition_plain_fallback's fixture.
   auto layers = layers_for(64, 8);
-  UepEncoder enc(layers, 15);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
   std::mt19937 rng(42);
   uint64_t now = 1000;
@@ -510,8 +494,6 @@ TEST(layer_stats_arr_stale_split_follows_transition) {
     for (auto& b : bodies)
       if (!drop) dec.add_body(b.body.data(), b.body.size(), now, mcs);
     now += 5;
-    for (auto& b : enc.poll(now))
-      if (!drop) dec.add_body(b.body.data(), b.body.size(), now, mcs);
   };
   dec.mark_transition(1, 5, now);   // first-ever mark: plain fallback, establishes mcs 5
   // Frames 37/38 dropped just before the cutover (i=40): close enough to
@@ -549,10 +531,9 @@ TEST(uep_decoder_marks_retx_bodies_and_reports_sw_seq) {
   // the stream id bit and decode it into a fresh decoder that lacks it.
   std::array<UepLayerCfg, 2> L{};
   L[0].fec = L[1].fec = SwConfig{64, 8, 0.0};
-  UepEncoder enc(L, 0);
+  UepEncoder enc(L);
   std::vector<uint8_t> frame(300, 0x5A);
   auto bodies = enc.add_frame(0, frame.data(), frame.size(), 1000);
-  for (auto& b : enc.flush_all()) bodies.push_back(std::move(b));
   std::vector<UepBody> src;
   for (auto& b : bodies) {
     sw::SwHeader h;
@@ -576,10 +557,9 @@ TEST(uep_decoder_marks_retx_bodies_and_reports_sw_seq) {
 TEST(uep_retx_body_does_not_close_boundary) {
   std::array<UepLayerCfg, 2> L{};
   L[0].fec = L[1].fec = SwConfig{64, 8, 0.0};
-  UepEncoder enc(L, 0);
+  UepEncoder enc(L);
   std::vector<uint8_t> frame(300, 0x5A);
   auto bodies = enc.add_frame(0, frame.data(), frame.size(), 1000);
-  for (auto& b : enc.flush_all()) bodies.push_back(std::move(b));
   std::vector<UepBody> src;
   for (auto& b : bodies) {
     sw::SwHeader h;

@@ -125,7 +125,7 @@ TEST(retransmits_decode) {
   {
     const auto layers = video_layers(0.5);
     Rig r(sw::kSwHeaderLen + static_cast<size_t>(kVideoSymbolSize));
-    UepEncoder enc(layers, 15);
+    UepEncoder enc(layers);
     std::vector<uint32_t> seqs;
     enc.set_source_tap([&](uint8_t, uint32_t seq, const uint8_t* env, size_t len) {
       seqs.push_back(seq);

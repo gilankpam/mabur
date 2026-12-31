@@ -26,7 +26,6 @@
 #include "send_timer.h"
 #include "telemetry.h"
 #include "tx_queue.h"
-#include "usb_tx_pool.h"
 #include "vtx_recorder.h"
 #include "mabur/cal_proto.h"
 #include "mabur/retx_ring.h"
@@ -127,9 +126,8 @@ struct RealMode {
 
   // Exclusive against RealActuator::retune's FastRetune (devourer threading
   // contract: control-plane calls must not overlap a bulk-OUT from any
-  // sender thread). Every USB sender -- DevourerSink::send/
-  // send_many's direct branch, and the UsbTxPool send lambda -- takes
-  // this shared; retune takes it exclusive. Declared ahead of every
+  // sender thread). Every USB sender -- DevourerSink::send and
+  // send_many -- takes this shared; retune takes it exclusive. Declared ahead of every
   // sender that references it.
   std::shared_mutex tx_gate;
   // Writer-priority flag for tx_gate: raised by
@@ -152,12 +150,6 @@ struct RealMode {
   std::atomic<uint8_t> igi_floor_now{igi_params.base};
 
   DevourerSink dev_sink;
-
-  // Capacity 6 frames per sender: enough to keep every sender's next ≤3-
-  // frame URB staged while it blocks in the current one, small enough that
-  // backlog still lands in TxQueue (whose drop-oldest policy is the
-  // FEC-recoverable erasure path).
-  mabur::UsbTxPool tx_pool;
 
   RadioTx tx;
 
@@ -239,7 +231,7 @@ struct RealMode {
   // decodable). With carrier sense ON, foreign + crcfail is what the
   // transmitter deferred to. Software counts on the RX path on purpose: the
   // chip's CCA/FA registers would need a control-plane read under the TX
-  // gate (like a retune), and that stalled the USB TX pool once a second
+  // gate (like a retune), and that stalled the video sends once a second
   // -- 795 TxQueue drops in 20 min, +5 ms air p99 (bench).
   std::atomic<uint64_t> rx_own_frames{0}, rx_foreign_frames{0}, rx_crcfail_frames{0};
   std::atomic<uint64_t> hot_beat{0};

@@ -46,7 +46,7 @@ void hot_loop(RealMode& m) {
   bool vanish_boot_zeroed = false;  // first link-establish zeroes counters
 
   // Every repair is built on this thread as its part of the frame ends.
-  UepEncoder uep(m.cfg.uep_layers(), m.cfg.fec.flush_ms);
+  UepEncoder uep(m.cfg.uep_layers());
   // SPIKE length scan: MABUR_SPIKE_SWEEP=lo:hi steps the packet size by frame.
   if (const char* sw = std::getenv("MABUR_SPIKE_SWEEP")) {
     int lo = 0, hi = 0;
@@ -317,25 +317,6 @@ void hot_loop(RealMode& m) {
               (unsigned long long)(frame_end ? frame_end_us / frame_end : 0));
         fec_gauge_prev[sid] = g;
       }
-    }
-
-    // Idle-tail flush: no single source frame owns these bodies (poll can
-    // combine leftovers across several frames' worth of idle time), so
-    // they carry no patched enc_us — left at the packer's zero placeholder
-    // (0 = unknown on the wire).
-    auto polled = uep.poll(now);
-    if (!polled.empty()) {
-      // Fresh sample, not t0_us: by here the loop top is up to a full
-      // read-timeout + encode stale, and these bodies never waited on it.
-      const uint64_t t_poll_us = now_steady_us();
-      for (auto& b : polled) {
-        // Idle-tail bodies carry no per-frame enc_us, but the queue wait is
-        // still real once they reach the tx thread — stamp it here too.
-        b.enqueued_ms = static_cast<uint32_t>(t_poll_us / 1000);
-        b.pushed_us = t_poll_us;
-        m.txq.push(std::move(b));
-      }
-      m.txq.flush();  // idle-tail bodies never wait on a feed_batch group
     }
 
     m.hot_beat.fetch_add(1, std::memory_order_relaxed);

@@ -133,33 +133,16 @@ Every video frame declares itself instead (`UepEncoder::add_frame` calls
 `SwEncoder::begin_frame` before fragmenting it, with
 `n = Fragmenter::chunk_count(len, usable)`). From there to the frame's
 `flush()`, a repair covers only symbols sealed in that frame, at most
-`window` of them: 128 (`kFrameWindowCap`). `begin_frame`
-then holds the credit on that frame's trailing `frame_hold_syms(n, window,
-overhead, blocks_per_body)` seals to the frame's own `flush()` instead of
-spending it as it accrues. A frame that fits in one window (`n <= window`) holds
-its entire credit to the end — nothing to spend early. A bigger frame
-spends its front normally and holds only its tail: `T =
-ceil(blocks_per_body / overhead)` seals, clamped to the window and to the
-frame itself — enough held credit that the frame-end batch rounds up to
-about one body's worth of repair blocks. `flush()` closes the frame by
-rounding the held credit up (`ceil`) and building that many repairs
-inline on the hot thread, each covering every symbol of the frame (up to
-the window), in a body of their own right behind the frame's last source
-body; the remainder below the next whole repair is forgiven, not carried
-into another frame. A declared frame gets no separate tail repair — the
-frame-end batch replaces it.
-
-**Why not a fixed block count.** A fixed-size hold is blind to the
-layer's own repair economics: at low overhead it leaves a tail share
-thinner than one body with no reach-back from the next frame to cover
-it (that frame's own repairs are held to *its* end too), and at high
-overhead it holds more than it needs to. Sizing the hold from
-`blocks_per_body` and `overhead` instead ties the frame-end batch
-directly to that economics. With the 128-symbol window and the default
-overheads, the held tail is never narrower than about one body's worth of
-repair blocks; the clamp to `window` only binds when `overhead <
-blocks_per_body / window` — a repair rate thin enough that one body's
-credit takes longer than a whole window of seals to accrue.
+`window` of them: 128 (`kFrameWindowCap`). A frame of more packets than
+that is cut into equal parts of at most one window, each its own FEC frame
+with its own frame number. `begin_frame` holds a part's entire credit to
+its `flush()` instead of spending it as it accrues. `flush()` closes the
+part by rounding the held credit up (`ceil`) and building that many
+repairs inline on the hot thread, each covering every symbol of the part,
+right behind its last source; the remainder below the next whole repair is
+forgiven, not carried into another frame. A declared frame gets no separate
+tail repair — the frame-end batch replaces it. With repairs off
+(`overhead <= 0`) nothing is held and the packets carry no frame fields.
 
 **Why the reach stops at the frame.** A repair that also covers an earlier
 frame carries that frame's losses as extra unknowns. After a dropout, every

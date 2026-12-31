@@ -85,7 +85,7 @@ void assign_if_present(const Value& j, const char* key, T& out,
 
 void parse_radio(const Value& j, RadioCfg& r) {
   check_known_keys(j, {"usb_vid", "usb_pid", "channels", "width",
-                        "power_mode", "tx_threads", "legacy_wall_rel", "wall_margin_db", "ldpc", "cca"},
+                        "power_mode", "legacy_wall_rel", "wall_margin_db", "ldpc", "cca"},
                    "radio");
   assign_if_present(j, "usb_vid", r.usb_vid, "radio");
   assign_if_present(j, "usb_pid", r.usb_pid, "radio");
@@ -110,13 +110,10 @@ void parse_radio(const Value& j, RadioCfg& r) {
   assign_if_present(j, "ldpc", r.ldpc, "radio");
   assign_if_present(j, "cca", r.cca, "radio");
   assign_if_present(j, "power_mode", r.power_mode, "radio");
-  assign_if_present(j, "tx_threads", r.tx_threads, "radio");
 
   assign_if_present(j, "legacy_wall_rel", r.legacy_wall_rel, "radio");
   assign_if_present(j, "wall_margin_db", r.wall_margin_db, "radio");
 
-  if (r.tx_threads < 1 || r.tx_threads > 8)
-    fail("radio.tx_threads", "must be in [1,8]");
   if (r.power_mode != "offset" && r.power_mode != "none")
     fail("radio.power_mode", "must be \"offset\" or \"none\"");
 
@@ -131,9 +128,8 @@ void parse_radio(const Value& j, RadioCfg& r) {
 }
 
 void parse_fec(const Value& j, FecCfg& f) {
-  check_known_keys(j, {"base_overhead", "flush_ms", "feed_batch"}, "fec");
+  check_known_keys(j, {"base_overhead", "feed_batch"}, "fec");
   assign_if_present(j, "base_overhead", f.base_overhead, "fec");
-  assign_if_present(j, "flush_ms", f.flush_ms, "fec");
   assign_if_present(j, "feed_batch", f.feed_batch, "fec");
   if (f.feed_batch < 0 || f.feed_batch > 8)
     fail("fec.feed_batch", "must be in [0,8] (0 = streaming push)");

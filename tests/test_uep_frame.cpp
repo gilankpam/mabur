@@ -56,7 +56,7 @@ std::vector<uint8_t> frame_bytes(const std::vector<DecodedFrag>& pkts) {
 }  // namespace
 
 TEST(add_frame_roundtrips_through_decoder) {
-  UepEncoder enc(frame_layers(), 15);
+  UepEncoder enc(frame_layers());
   UepDecoder dec(frame_layers());
 
   // 60 KB frame on layer 1 — >255 fragments, impossible in the u8-idx FRAG
@@ -90,7 +90,7 @@ TEST(add_frame_frame_end_flush_seals_tail) {
   // Two frames whose sizes don't align to the symbol size: without the
   // frame-end flush, frame 1's tail symbol would only seal when frame 2
   // arrives. With it, each add_frame's bodies alone reconstruct the frame.
-  UepEncoder enc(frame_layers(), 15);
+  UepEncoder enc(frame_layers());
   for (int fi = 0; fi < 2; ++fi) {
     UepDecoder dec(frame_layers());
     auto unit = mk_frame_unit(static_cast<uint16_t>(fi), 1000 * fi, 5000 + 37 * fi, 0x20);
@@ -107,7 +107,7 @@ TEST(add_frame_frame_end_flush_seals_tail) {
 }
 
 TEST(add_frame_shed_layer_drops) {
-  UepEncoder enc(frame_layers(), 15);
+  UepEncoder enc(frame_layers());
   enc.set_shed(1, true);
   auto unit = mk_frame_unit(1, 0, 1000, 0);
   CHECK(enc.add_frame(1, unit.data(), unit.size(), 1).empty());
@@ -121,7 +121,7 @@ TEST(uep_drop_if_shed_books_drop_without_encoding) {
     c.fec.window = 32;
     c.fec.overhead = 0.5;
   }
-  UepEncoder enc(l, 15);
+  UepEncoder enc(l);
 
   CHECK(!enc.drop_if_shed(1));            // not shed: no-op
   CHECK(enc.dropped(1) == 0);
@@ -139,7 +139,7 @@ TEST(uep_drop_if_shed_books_drop_without_encoding) {
 
 TEST(repairs_never_reach_another_frame) {
   for (int sid : {0, 1}) {
-    UepEncoder enc(video_layers(0.5), 15);
+    UepEncoder enc(video_layers(0.5));
     uint8_t fill = 0;
     for (int n : {1, 11, 1, 90, 128, 129, 300}) {
       const auto unit = mk_frame_of(n, ++fill);
@@ -161,7 +161,7 @@ TEST(repairs_never_reach_another_frame) {
 }
 
 TEST(a_lost_one_packet_frame_is_solved_by_its_own_repair) {
-  UepEncoder enc(video_layers(0.5), 15);
+  UepEncoder enc(video_layers(0.5));
   UepDecoder dec(video_layers(0.5));
   const auto f0 = mk_frame_of(3, 1), f1 = mk_frame_of(1, 2);
   for (auto& b : enc.add_frame(0, f0.data(), f0.size(), 1))
@@ -176,7 +176,7 @@ TEST(a_lost_one_packet_frame_is_solved_by_its_own_repair) {
 // A repair that also covered the lost frame would have more unknowns than
 // the frame has repairs, and one lost packet would take this frame too.
 TEST(a_frame_after_a_fully_lost_one_is_solved_by_its_own_repairs) {
-  UepEncoder enc(video_layers(0.5), 15);
+  UepEncoder enc(video_layers(0.5));
   UepDecoder dec(video_layers(0.5));
   std::vector<DecodedFrag> got;
   std::vector<uint8_t> unit;

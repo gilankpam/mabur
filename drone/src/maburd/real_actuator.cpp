@@ -186,7 +186,7 @@ void RealActuator::retune(uint8_t ch, const char* reason) {
 }
 
 void RealActuator::retune_now_(uint8_t ch, const char* reason) {
-  // Exclusive against every USB sender (DevourerSink/UsbTxPool take the
+  // Exclusive against every USB sender (DevourerSink takes the
   // gate shared): FastRetune is a control-plane call and must not overlap
   // a bulk-OUT (devourer threading contract). ~2.4 ms on the 8812EU.
   //

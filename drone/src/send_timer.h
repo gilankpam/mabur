@@ -10,7 +10,7 @@ namespace mabur {
 
 class SendTimer {
  public:
-  static constexpr int kSlots = 16;  // radio.tx_threads is at most 8
+  static constexpr int kSlots = 16;  // sends that may overlap
 
   // Slot for end(); -1 when none is free (that send goes untimed).
   int begin(uint64_t now_us) {

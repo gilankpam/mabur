@@ -57,7 +57,7 @@ VencFrameMeta meta_flags(uint32_t pts, uint8_t flags) {
 }  // namespace
 
 TEST(frame_pipeline_stamps_hdr_over_meta_in_place) {
-  UepEncoder enc(layers(), 15);
+  UepEncoder enc(layers());
   FramePipeline pipe;
   auto buf = ring_buf(/*nal_type=*/1, /*tid=*/0, 900);
   const std::vector<uint8_t> annexb(buf.begin() + VENC_FRAME_META_SIZE, buf.end());
@@ -75,7 +75,7 @@ TEST(frame_pipeline_stamps_hdr_over_meta_in_place) {
 }
 
 TEST(frame_pipeline_frame_id_increments_per_frame) {
-  UepEncoder enc(layers(), 15);
+  UepEncoder enc(layers());
   FramePipeline pipe;
   for (uint16_t i = 0; i < 3; ++i) {
     auto buf = ring_buf(1, 0, 500);
@@ -102,7 +102,7 @@ bool discont_at(UepEncoder& enc, FramePipeline& pipe, uint64_t now_ms) {
 }  // namespace
 
 TEST(frame_pipeline_discont_sticks_for_a_second_after_start) {
-  UepEncoder enc(layers(), 15);
+  UepEncoder enc(layers());
   FramePipeline pipe;
   CHECK(discont_at(enc, pipe, 1));     // first frame
   CHECK(discont_at(enc, pipe, 500));   // still inside the sticky window
@@ -110,7 +110,7 @@ TEST(frame_pipeline_discont_sticks_for_a_second_after_start) {
 }
 
 TEST(frame_pipeline_mark_discontinuity_restarts_the_sticky_window) {
-  UepEncoder enc(layers(), 15);
+  UepEncoder enc(layers());
   FramePipeline pipe;
   CHECK(discont_at(enc, pipe, 1));
   CHECK(!discont_at(enc, pipe, 2000));  // start window long gone
@@ -122,7 +122,7 @@ TEST(frame_pipeline_mark_discontinuity_restarts_the_sticky_window) {
 }
 
 TEST(frame_pipeline_routes_by_temporal_id) {
-  UepEncoder enc(layers(), 15);
+  UepEncoder enc(layers());
   FramePipeline pipe;
   const int want[3] = {0, 0, 0};  // tid 0,1,2 -> all base (sid 0) in 2-stream space
   for (int i = 0; i < 3; ++i) {
@@ -138,7 +138,7 @@ TEST(frame_pipeline_routes_by_temporal_id) {
 }
 
 TEST(frame_pipeline_idr_frame_is_critical_and_flagged) {
-  UepEncoder enc(layers(), 15);
+  UepEncoder enc(layers());
   FramePipeline pipe;
   auto buf = ring_buf(/*nal_type=*/19, /*tid=*/0, 2000);  // IDR_W_RADL
   auto bodies = pipe.encode(enc, buf.data(), payload_len(buf), meta_of(7, true), 1);
@@ -156,7 +156,7 @@ TEST(frame_pipeline_producer_idr_flag_protects_up_and_counts_disagreement) {
   // trust the union (stream 0) and count the disagreement as the bug signal it is.
   // Both IDR and ENHANCE flags set together keeps the enhance_disagree counter
   // zero (scan_enhance and meta_enhance both true), isolating the IDR-disagreement path.
-  UepEncoder enc(layers(), 15);
+  UepEncoder enc(layers());
   FramePipeline pipe;
   auto buf = ring_buf(/*nal_type=*/0, /*tid=*/0, 800);
   auto bodies = pipe.encode(enc, buf.data(), payload_len(buf),
@@ -168,7 +168,7 @@ TEST(frame_pipeline_producer_idr_flag_protects_up_and_counts_disagreement) {
 }
 
 TEST(frame_pipeline_enhance_needs_flag_and_scan_agreement) {
-  UepEncoder enc(layers(), 15);
+  UepEncoder enc(layers());
   FramePipeline pipe;
 
   // Agree: TRAIL_N (type 0) + ENHANCE flag -> sid 1 (enhance).
@@ -213,7 +213,7 @@ TEST(frame_pipeline_enhance_needs_flag_and_scan_agreement) {
 }
 
 TEST(frame_pipeline_shed_frames_consume_no_frame_id) {
-  UepEncoder enc(layers(), 15);
+  UepEncoder enc(layers());
   enc.set_shed(1, true);  // shed enhance stream (sid 1)
   FramePipeline pipe;
 
@@ -243,7 +243,7 @@ TEST(frame_pipeline_shed_frames_consume_no_frame_id) {
 // alone. Base, IDR and a protected-up (enhance-disagree) frame ship
 // regardless: the demote IDR is the frame that must land.
 TEST(frame_pipeline_air_gate_drops_enh_only_and_before_id) {
-  UepEncoder enc(layers(), 15);
+  UepEncoder enc(layers());
   FramePipeline pipe;
   pipe.set_enh_gate_closed(true);
 
@@ -309,7 +309,7 @@ namespace {
 constexpr uint32_t kStepUs = 16667;  // 60 fps
 
 struct VanishFeeder {
-  UepEncoder enc{layers(), 15};
+  UepEncoder enc{layers()};
   FramePipeline pipe;
 
   // flags select the frame kind: IDR -> type 19, ENHANCE -> TRAIL_N (scan and
@@ -512,7 +512,7 @@ std::vector<uint8_t> ring_buf_slices(int n_slices, bool param_sets = false) {
 }  // namespace
 
 TEST(frame_pipeline_stamps_slice_rows_only_for_the_expected_count) {
-  UepEncoder enc(layers(), 15);
+  UepEncoder enc(layers());
   FramePipeline pipe;
   pipe.set_slice_geometry(/*ctb64_rows=*/17, /*slice_rows=*/5);  // 4 slices
 
@@ -572,7 +572,7 @@ TEST(frame_pipeline_reset_vanish_counters_zeros_all_counters) {
 // returns before that latch and must leave the previous value untouched.
 
 TEST(frame_pipeline_last_enc_us_passthrough_and_header_patch_round_trips) {
-  UepEncoder enc(layers(), 15);
+  UepEncoder enc(layers());
   FramePipeline pipe;
   auto buf = ring_buf(/*nal_type=*/1, /*tid=*/0, 900);
   VencFrameMeta m = meta_of(100000, false);
@@ -591,7 +591,7 @@ TEST(frame_pipeline_last_enc_us_passthrough_and_header_patch_round_trips) {
 }
 
 TEST(frame_pipeline_shed_frame_does_not_update_last_enc_us) {
-  UepEncoder enc(layers(), 15);
+  UepEncoder enc(layers());
   enc.set_shed(1, true);  // shed enhance stream (sid 1)
   FramePipeline pipe;
 

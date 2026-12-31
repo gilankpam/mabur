@@ -19,17 +19,6 @@ uint64_t gauge_now_us() {
 }
 }  // namespace
 
-size_t frame_hold_syms(size_t n_syms, int window, double overhead, int blocks_per_body) {
-  if (overhead <= 0.0) return 0;
-  const size_t w = static_cast<size_t>(window);
-  if (n_syms <= w) return n_syms;
-  const double want = static_cast<double>(blocks_per_body) / overhead;
-  size_t hold = want > 1e-9 ? static_cast<size_t>(std::ceil(want - 1e-9)) : 0;
-  hold = std::min(hold, w);
-  hold = std::min(hold, n_syms);
-  return hold;
-}
-
 SwEncoder::SwEncoder(const SwConfig& cfg, uint32_t initial_seq)
     : cfg_(cfg), next_seq_(initial_seq) {
   if (cfg_.window < 2) cfg_.window = 2;
@@ -130,7 +119,7 @@ void SwEncoder::seal_current(const SwEnvSink& sink) {
 
   credit_ += cfg_.overhead;
   if (frame_active_) {
-    // Hold this seal's credit if it falls in the frame's tail (frame_hold_syms
+    // Hold this seal's credit if it falls in the frame's tail (the caller
     // sized frame_front_ so the tail's accrued credit rounds up to about one
     // body's worth of repair blocks, built inline when flush() closes the
     // frame). Credit before the tail spends as usual, same as an undeclared

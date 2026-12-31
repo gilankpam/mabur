@@ -64,7 +64,7 @@ std::array<UepLayerCfg, 2> layers_for(int symbol_size, int window) {
 
 SimResult run_sim(const std::array<UepLayerCfg, 2>& layers, int n_frames,
                   double drop_pct, int burst_len) {
-  UepEncoder enc(layers, /*flush_ms=*/15);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
 
   std::mt19937 drop_rng(7);
@@ -96,15 +96,8 @@ SimResult run_sim(const std::array<UepLayerCfg, 2>& layers, int n_frames,
     ++r.sent;
     auto bodies = enc.add_frame(1, unit.data(), unit.size(), now);
     consume(bodies);
-    if (i % 30 == 29) {
-      now += 15;
-      auto flushed = enc.poll(now);
-      consume(flushed);
-    }
+    if (i % 30 == 29) now += 15;
   }
-  now += 100;
-  auto tail = enc.flush_all();
-  consume(tail);
   r.delivered = got.completed().size();
   return r;
 }
@@ -141,7 +134,7 @@ struct MixedResult {
 // loss-free case.
 MixedResult run_mixed_sim(int n_pkts, uint64_t drop_start, uint64_t drop_count) {
   auto layers = mixed_layers();
-  UepEncoder enc(layers, /*flush_ms=*/15);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
 
   MixedResult r;
@@ -164,15 +157,8 @@ MixedResult run_mixed_sim(int n_pkts, uint64_t drop_start, uint64_t drop_count) 
     ++r.sent[stream];
     auto bodies = enc.add_frame(stream, unit.data(), unit.size(), now);
     consume(bodies, now);
-    if (i % 30 == 29) {
-      now += 15;
-      auto flushed = enc.poll(now);
-      consume(flushed, now);
-    }
+    if (i % 30 == 29) now += 15;
   }
-  now += 100;
-  auto tail = enc.flush_all();
-  consume(tail, now);
   for (auto& [sid, unit] : got.completed()) ++r.delivered[sid];
   return r;
 }
@@ -259,7 +245,7 @@ struct AcctResult {
 
 AcctResult run_stream1_acct(int n_pkts, uint64_t drop_start, uint64_t drop_count) {
   auto layers = mixed_layers();
-  UepEncoder enc(layers, /*flush_ms=*/15);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
 
   AcctResult r;
@@ -281,11 +267,8 @@ AcctResult run_stream1_acct(int n_pkts, uint64_t drop_start, uint64_t drop_count
     ++r.sent;
     auto bodies = enc.add_frame(1, unit.data(), unit.size(), now);
     consume(bodies);
-    if (i % 30 == 29) { now += 15; auto f = enc.poll(now); consume(f); }
+    if (i % 30 == 29) now += 15;
   }
-  now += 100;
-  auto tail = enc.flush_all();
-  consume(tail);
 
   for (auto& [sid, unit] : got.completed())
     if (sid == 1) ++r.delivered;
@@ -323,13 +306,13 @@ TEST(losses_in_a_running_stream_are_counted) {
   CHECK(r.syms_abandoned == 7);
 }
 
-// UepEncoder declares every frame (begin_frame/frame_hold_syms), so the
+// UepEncoder declares every frame (begin_frame), so the
 // frame's sources always close their body before the frame-end repairs
 // ship in one of their own: one lost body cannot take a frame's tail
 // sources together with the repairs that protect them.
 TEST(small_frame_end_repairs_cover_the_whole_frame_in_their_own_bodies) {
   auto layers = layers_for(164, 64);
-  UepEncoder enc(layers, 15);
+  UepEncoder enc(layers);
   std::mt19937 rng(42);
   auto unit = make_unit(/*stream=*/1, 0, 30 * 156 - 8, rng);  // 30 symbols exactly
   auto bodies = enc.add_frame(1, unit.data(), unit.size(), 1000);
@@ -363,7 +346,7 @@ TEST(small_frame_end_repairs_cover_the_whole_frame_in_their_own_bodies) {
 
 TEST(big_frame_goes_out_as_parts_with_their_own_repairs) {
   auto layers = layers_for(164, 128);
-  UepEncoder enc(layers, 15);
+  UepEncoder enc(layers);
   std::mt19937 rng(42);
   auto unit = make_unit(/*stream=*/1, 0, 150 * 156 - 8, rng);  // 150 symbols exactly
   auto bodies = enc.add_frame(1, unit.data(), unit.size(), 1000);
@@ -375,7 +358,7 @@ TEST(big_frame_goes_out_as_parts_with_their_own_repairs) {
 // is what this buys: the tail rule's end batch would not reach it.
 TEST(frame_inside_the_cap_is_covered_whole_by_its_end_batch) {
   auto layers = layers_for(164, 128);
-  UepEncoder enc(layers, 15);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
   std::mt19937 rng(42);
 
@@ -411,7 +394,7 @@ TEST(frame_inside_the_cap_is_covered_whole_by_its_end_batch) {
 
 TEST(frame_survives_losing_as_many_packets_as_it_has_repairs) {
   auto layers = layers_for(164, 128);
-  UepEncoder enc(layers, 15);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
   std::mt19937 rng(43);
   auto unit = make_unit(/*stream=*/1, 0, 90 * 156 - 8, rng);  // 90 symbols, 45 repairs
@@ -426,7 +409,7 @@ TEST(frame_survives_losing_as_many_packets_as_it_has_repairs) {
 
 TEST(shed_frame_leaves_no_frame_state) {
   auto layers = layers_for(164, 128);
-  UepEncoder enc(layers, 15);
+  UepEncoder enc(layers);
   std::mt19937 rng(42);
   enc.set_shed(1, true);
   auto shed_unit = make_unit(/*stream=*/1, 0, 30 * 156 - 8, rng);
@@ -443,7 +426,7 @@ TEST(shed_frame_leaves_no_frame_state) {
 // repairs ship in a body of their own, never bundled with those sources.
 TEST(late_loss_recovered_by_the_frame_end_batch) {
   auto layers = layers_for(164, 64);
-  UepEncoder enc(layers, 15);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
   std::mt19937 rng(42);
   auto unit = make_unit(/*stream=*/1, 0, 30 * 156 - 8, rng);  // 30 symbols exactly

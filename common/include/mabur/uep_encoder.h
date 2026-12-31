@@ -73,7 +73,7 @@ class UepEncoder {
  public:
   static constexpr int kNumStreams = 2;
 
-  UepEncoder(const std::array<UepLayerCfg, 2>& layers, int flush_ms = 15);
+  explicit UepEncoder(const std::array<UepLayerCfg, 2>& layers);
 
   // Frame-unit ingest: data = FrameHdr + Annex-B frame, stream_id already
   // chosen by the caller (classify_frame + the producer's IDR flag). Drops
@@ -91,13 +91,6 @@ class UepEncoder {
   // push_back sink.
   void add_frame(int stream_id, const uint8_t* data, size_t len,
                  uint64_t now_ms, const UepBodySink& sink);
-
-  // Flushes any layer that has pending (unflushed) data and has been idle
-  // (no add_frame activity) for >= flush_ms.
-  std::vector<UepBody> poll(uint64_t now_ms);
-
-  // Flushes every layer in stream_id ascending order. Shutdown/replay only.
-  std::vector<UepBody> flush_all();
 
   // Sets both layers' FEC overhead to ov, literal — no scaling, no clamp
   // beyond SwEncoder's own.
@@ -136,8 +129,6 @@ class UepEncoder {
     int usable;
     bool shed = false;
     uint64_t dropped_count = 0;
-    uint64_t last_activity_ms = 0;
-    bool has_activity = false;
     const UepSourceTap* tap = nullptr;  // SPIKE (fec-nack): UepEncoder::tap_ or null
 
     Layer(const UepLayerCfg& cfg, uint8_t sid, uint32_t initial_seq)
@@ -151,13 +142,11 @@ class UepEncoder {
   // sink (copy/alloc diet — no envelope vectors in between).
   static SwEnvSink env_sink(Layer& layer, const UepBodySink& sink);
   UepSourceTap tap_;  // SPIKE (fec-nack)
-  void drain_layer(Layer& layer, std::vector<UepBody>& out);
 
   std::array<Layer, 2> layers_;
   // SPIKE length scan: packet (symbol) sizes [lo, hi] stepped by frame number.
   int sweep_lo_ = 0, sweep_hi_ = 0;
   uint16_t frame_no_ = 0;   // SPIKE: one counter across the layers, sent in every packet
-  int flush_ms_;
 };
 
 }  // namespace mabur

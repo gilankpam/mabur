@@ -32,7 +32,7 @@ class Fragmenter {
 
   // How many chunks fragment() will emit for a unit this size — the same
   // arithmetic fragment() uses, exposed so a caller can size a frame's
-  // repair hold (frame_hold_syms) before fragmenting it.
+  // parts and repair hold before fragmenting it.
   static size_t chunk_count(size_t len, int usable);
 
   // Bytes every fragment spends on its header; callers size `usable` as

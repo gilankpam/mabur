@@ -5,20 +5,10 @@
 #include <vector>
 namespace mabur {
 
-// How many of a declared frame's trailing seals hold their repair credit to
-// the frame end (SwEncoder::begin_frame's hold_syms argument): 0 if overhead
-// disables repairs; the whole frame if it fits in one window (nothing to
-// spend early, the frame end covers it all); otherwise the number of seals
-// whose combined credit rounds up to one body's worth of repair blocks,
-// capped at the window (a repair can't cover more than that) and at the
-// frame itself. UepEncoder computes this per frame so a frame that fits the
-// window holds every repair to its end, while a bigger one spends the
-// front as usual and only holds its tail.
-size_t frame_hold_syms(size_t n_syms, int window, double overhead, int blocks_per_body);
-
 // The video layers' window: the most symbols of its own frame one repair
 // covers. It bounds the build cost, repairs x window grows with the square of
-// the frame size; a bigger frame falls under frame_hold_syms's tail rule.
+// the frame size; UepEncoder cuts a bigger frame into parts of at most one
+// window, each its own FEC frame.
 constexpr int kFrameWindowCap = 128;
 
 // Receives one complete envelope (header + symbol) the moment it is sealed
@@ -54,7 +44,7 @@ struct SwConfig {
 // spending it as it accrues: a repair spent mid-frame only covers symbols
 // sent before it, so a loss late in a frame would otherwise have to wait
 // for the next frame of its layer to be repaired. Only the tail is held —
-// frame_hold_syms picks how much — so a frame that fits in one window
+// begin_frame's hold_syms says how much — so a frame that fits in one window
 // holds everything, while a bigger one still spends its front normally and
 // holds just enough for the frame end to cover with one more body's worth
 // of repair blocks.
@@ -73,7 +63,7 @@ class SwEncoder {
   // Declares the next frame: n_syms is the caller's best guess at how many
   // symbols it will seal (the actual count sent before the next flush() may
   // differ — the hold is sized on the guess, nothing more), and hold_syms
-  // (frame_hold_syms's return) is how many of its trailing seals hold their
+  // is how many of its trailing seals hold their
   // credit until that flush() closes the frame. Until then repairs cover only
   // symbols sealed since this call. Repairs credited before the held tail
   // still spend as usual, so a frame bigger than the window is protected
@@ -88,11 +78,11 @@ class SwEncoder {
   void begin_frame(size_t n_syms, size_t hold_syms, int frame_no = -1, size_t sym_size = 0);
 
   // The configured repair-symbols-per-source-symbol ratio (SwConfig::overhead),
-  // for a caller sizing frame_hold_syms's hold from this encoder's own config.
+  // for a caller sizing begin_frame's hold from this encoder's own config.
   double overhead() const { return cfg_.overhead; }
 
   // The window actually in effect (SwConfig::window clamped to [2,
-  // sw::kMaxWindow] at construction), for the same frame_hold_syms sizing —
+  // sw::kMaxWindow] at construction), for a caller cutting frames to it —
   // the caller's raw config value may sit outside that range.
   int window() const { return cfg_.window; }
 

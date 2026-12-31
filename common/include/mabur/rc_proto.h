@@ -76,8 +76,11 @@ constexpr uint16_t RC_MAGIC = 0x5243;  // "RC"
 // Bumped 19 -> 20: the calibration lane measures walls on the drone (a Wall
 // sweep, its walls in SWEEP_DONE) and lost the power and verify sweeps and
 // the walls half of APPLY.
-// Bumped 20 -> 21: a video packet's FEC block size is no longer fixed (1376,
-// 680 or 332 B, read from the SBI header); no field changes.
+// Bumped 20 -> 21: the SBI body is gone. A video, OSD or probe packet is one
+// 21-byte header and one FEC symbol (sw_wire.h): the header gained the three
+// latency stamps, the stream id with its re-send bit, and the frame fields
+// (kFlagFrame: frame number, index, source and repair counts); its magic
+// changed and the per-block checksum went. Telem gains igi_floor.
 // Peers of different versions exchange only the frozen frames: no RCF,
 // Telem or video is understood across versions.
 constexpr uint8_t RC_VERSION = 21;

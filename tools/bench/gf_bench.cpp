@@ -210,7 +210,7 @@ int main() {
     for (int s = 0; s < 2; ++s) {
       layers[s].fec = SwConfig{332, 32, 0.5};
     }
-    UepEncoder enc(layers, 15);
+    UepEncoder enc(layers);
     const size_t kFrameBytes = 38000;
     std::vector<uint8_t> unit(framewire::kFrameHdrLen + kFrameBytes);
     const size_t off = framewire::kFrameHdrLen;
@@ -251,7 +251,7 @@ int main() {
     for (int s = 0; s < 2; ++s) {
       layers[s].fec = SwConfig{164, 128, 0.75};
     }
-    UepEncoder enc(layers, 15);
+    UepEncoder enc(layers);
     const size_t kFrameBytes = 14000;
     std::vector<uint8_t> unit(framewire::kFrameHdrLen + kFrameBytes);
     const size_t off = framewire::kFrameHdrLen;

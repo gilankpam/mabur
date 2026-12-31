@@ -22,7 +22,7 @@ using namespace mabur;
 void RealMode::run_msp(std::atomic<bool>& stop, const MspCfg m) {
   name_thread("mbr-msp");
   // Robust control modulation, same tier as DISC_ACK; MSP is a third
-  // producer on the mutex-guarded dev_sink.send() path (never the pool).
+  // producer on the mutex-guarded dev_sink.send() path.
   ControlRadiotap msp_radiotap = make_control_radiotap();
   uint16_t seq = 0;
   std::random_device rd;

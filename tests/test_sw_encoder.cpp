@@ -191,19 +191,6 @@ TEST(default_mode_windows_still_span_frames) {
   CHECK(reaches_back);
 }
 
-// frame_hold_syms: how many of a declared frame's trailing seals hold their
-// repair credit to the frame end.
-TEST(frame_hold_syms_rule) {
-  CHECK(frame_hold_syms(30, 64, 0.25, 4) == 30);   // fits: hold all
-  CHECK(frame_hold_syms(64, 64, 0.25, 4) == 64);   // boundary fits
-  CHECK(frame_hold_syms(65, 64, 0.25, 4) == 16);   // enh tail
-  CHECK(frame_hold_syms(77, 64, 0.5, 4) == 8);     // base tail
-  CHECK(frame_hold_syms(77, 64, 2.0, 4) == 2);     // RENDEZVOUS overhead
-  CHECK(frame_hold_syms(77, 64, 0.0, 4) == 0);     // no repairs at all
-  CHECK(frame_hold_syms(300, 64, 0.05, 4) == 64);  // clamp to window
-  CHECK(frame_hold_syms(10, 8, 0.1, 8) == 8);      // clamp to window < n
-}
-
 TEST(small_frame_holds_all_credit_to_the_frame_end) {
   SwEncoder e(SwConfig{64, 32, 0.25});
   e.begin_frame(8, 8);
@@ -217,13 +204,12 @@ TEST(small_frame_holds_all_credit_to_the_frame_end) {
   }
 }
 
-// A frame exactly as long as the window still fits (frame_hold_syms's
-// n_syms <= window branch), but now count_ clamps to the full window
+// A frame exactly as long as the window still fits, but now count_ clamps to the full window
 // instead of trailing it the way the 8-of-32 case above does: every
 // frame-end repair's window_len is the full 32, not just the frame's size.
 TEST(exact_window_frame_holds_everything) {
   SwEncoder e(SwConfig{64, 32, 0.25});
-  e.begin_frame(32, frame_hold_syms(32, 32, 0.25, 4));  // = 32: fits exactly
+  e.begin_frame(32, 32);                     // fits exactly
   auto a = feed(e, 32);                      // 31 sealed (feed's own doc
                                               // comment): all held, no
                                               // repair yet
@@ -247,7 +233,7 @@ TEST(small_frame_remainder_is_dropped) {
 
 TEST(big_frame_spends_the_front_and_holds_the_tail) {
   SwEncoder e(SwConfig{64, 32, 0.25});
-  e.begin_frame(50, frame_hold_syms(50, 32, 0.25, 4));   // hold 16
+  e.begin_frame(50, 16);                     // hold 16
   auto a = feed(e, 50);                      // seals 1..49
   int front = 0;
   for (auto& env : a) {
@@ -268,7 +254,7 @@ TEST(big_frame_spends_the_front_and_holds_the_tail) {
 
 TEST(window_plus_one_frame_switches_to_the_tail_rule) {
   SwEncoder e(SwConfig{64, 32, 0.25});
-  e.begin_frame(33, frame_hold_syms(33, 32, 0.25, 4));   // hold 16, front 17
+  e.begin_frame(33, 16);                     // hold 16, front 17
   CHECK(count_rep(feed(e, 33)) == 4);        // seals 4,8,12,16
   CHECK(count_rep(e.flush()) == 5);          // 0.25 + 4.0 -> 5
 }
@@ -285,7 +271,7 @@ TEST(declared_count_mismatch_is_tolerated) {
 
 TEST(overhead_zero_frame_emits_no_repairs) {
   SwEncoder e(SwConfig{64, 32, 0.0});
-  e.begin_frame(8, frame_hold_syms(8, 32, 0.0, 4));
+  e.begin_frame(8, 0);
   CHECK(count_rep(feed(e, 8)) == 0);
   CHECK(count_rep(e.flush()) == 0);
 }

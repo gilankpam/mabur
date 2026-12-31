@@ -34,7 +34,7 @@ TEST(uep_encoder_round_trips_fixture_through_decoder) {
   for (auto& o : j["overheads"]) overheads.push_back(o.get<double>());
 
   auto layers = make_layers(symbol_size, overheads);
-  UepEncoder enc(layers, /*flush_ms=*/1'000'000'000ULL);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
 
   auto frames = mtest::load_frame_fixture(std::string(MABUR_FIXTURE_DIR) +
@@ -53,8 +53,6 @@ TEST(uep_encoder_round_trips_fixture_through_decoder) {
     for (auto& b : enc.add_frame(sid, unit.data(), unit.size(), /*now_ms=*/0))
       for (auto& d : dec.add_body(b.body.data(), b.body.size(), 0)) got.add(d);
   }
-  for (auto& b : enc.flush_all())
-    for (auto& d : dec.add_body(b.body.data(), b.body.size(), 0)) got.add(d);
 
   std::map<int, std::vector<std::string>> recovered;
   for (auto& [sid, unit] : got.completed()) recovered[sid].push_back(mtest::hex(unit));
@@ -68,7 +66,7 @@ TEST(uep_encoder_round_trips_fixture_through_decoder) {
 TEST(set_overhead_is_literal_per_layer) {
   std::array<UepLayerCfg, 2> layers{};
   for (auto& l : layers) l.fec = SwConfig{332, 32, 0.5};
-  UepEncoder uep(layers, 15);
+  UepEncoder uep(layers);
   uep.set_layer_overhead(0, 0.28);
   uep.set_layer_overhead(1, 0.80);
   uep.set_overhead(0.5);  // resets both
@@ -86,7 +84,7 @@ TEST(set_overhead_is_literal_per_layer) {
 TEST(uep_set_shed_drops_stream_and_counts) {
   std::vector<double> overheads = {1.0, 0.75};
   auto layers = make_layers(64, overheads);
-  UepEncoder enc(layers, /*flush_ms=*/1'000'000'000ULL);
+  UepEncoder enc(layers);
   enc.set_shed(1, true);
 
   // One frame unit routed to the shed (enhance) layer: FrameHdr + a TRAIL_N
@@ -106,16 +104,10 @@ TEST(uep_set_shed_drops_stream_and_counts) {
   CHECK(enc.dropped(1) == 2);
 }
 
-TEST(uep_poll_has_nothing_to_seal_after_a_frame) {
-  // add_frame seals the window at frame end, so the
-  // encoder has no tail left for the idle flush to find. This is
-  // the guard on that contract: were the frame-end seal dropped, the frame's
-  // tail would surface here (one flush_ms later) instead of on the wire
-  // immediately.
+TEST(uep_add_frame_seals_the_frame_it_was_given) {
   std::vector<double> overheads = {1.0, 0.75};
   auto layers = make_layers(64, overheads);
-  const int flush_ms = 15;
-  UepEncoder enc(layers, flush_ms);
+  UepEncoder enc(layers);
 
   std::vector<uint8_t> unit(framewire::kFrameHdrLen + 500, 0x5A);
   framewire::pack_frame_hdr(framewire::FrameHdr{}, unit.data());
@@ -124,9 +116,6 @@ TEST(uep_poll_has_nothing_to_seal_after_a_frame) {
   CHECK(sealed[0].stream_id == 1);
   // A sealed body is one packet: header + symbol.
   CHECK(sealed[0].body.size() > mabur::sw::kSwHeaderLen);
-
-  CHECK(enc.poll(flush_ms - 1).empty());
-  CHECK(enc.poll(flush_ms + 1).empty());
 }
 
 TEST(uep_add_frame_sink_streams_bodies_incrementally) {
@@ -139,8 +128,8 @@ TEST(uep_add_frame_sink_streams_bodies_incrementally) {
   // and size per body, plus a full decoder round-trip of the sink output.
   std::vector<double> overheads = {1.0, 0.75};
   auto layers = make_layers(64, overheads);
-  UepEncoder enc_vec(layers, /*flush_ms=*/1'000'000'000ULL);
-  UepEncoder enc_sink(layers, /*flush_ms=*/1'000'000'000ULL);
+  UepEncoder enc_vec(layers);
+  UepEncoder enc_sink(layers);
   UepDecoder dec(layers);
 
   std::vector<uint8_t> unit(framewire::kFrameHdrLen + 5000, 0x5A);

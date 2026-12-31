@@ -1180,13 +1180,13 @@ TEST(load_config_reports_defaulted_keys) {
   Config cfg = load_config(path.string(), &defaulted);
   CHECK(cfg.fec.feed_batch == 2);
   // Present keys are not reported; absent known keys are, with their value.
-  bool saw_blocks = false, saw_flush = false;
+  bool saw_blocks = false, saw_overhead = false;
   for (const std::string& d : defaulted) {
     if (d.rfind("fec.feed_batch", 0) == 0) saw_blocks = true;
-    if (d == "fec.flush_ms=25") saw_flush = true;
+    if (d == "fec.base_overhead=0.500000") saw_overhead = true;
   }
   CHECK(!saw_blocks);
-  CHECK(saw_flush);
+  CHECK(saw_overhead);
   std::filesystem::remove(path);
 }
 
@@ -1705,7 +1705,6 @@ TEST(absent_section_reports_each_default_value) {
   auto has = [&](const std::string& d) {
     return std::find(defaulted.begin(), defaulted.end(), d) != defaulted.end();
   };
-  CHECK(has("fec.flush_ms=25"));
   CHECK(has("air_clock.shed_ms=25"));
   CHECK(has("encoder.airtime_budget=0.650000"));
   CHECK(has("record.size=1920x1080"));

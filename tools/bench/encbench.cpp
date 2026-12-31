@@ -74,7 +74,7 @@ static Metrics run_point(bool perlayer, double ov, int ppf, int sim_seconds,
     layers[static_cast<size_t>(s)].fec =
         SwConfig{syms[s], perlayer ? 64 : w0, ov};
   }
-  UepEncoder uep(layers, 25);
+  UepEncoder uep(layers);
 
   uint64_t now = 1;
   uint64_t air_bytes = 0;
@@ -91,8 +91,6 @@ static Metrics run_point(bool perlayer, double ov, int ppf, int sim_seconds,
       ++frames;
       in_bytes += p.size();
       now += 16;
-      auto polled = uep.poll(now);
-      for (auto& b : polled) air_bytes += b.body.size();
     }
   }
   const auto t1 = std::chrono::steady_clock::now();

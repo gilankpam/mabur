@@ -533,11 +533,9 @@ when that channel has none) and in the production A-MPDU mode
 (`ampdu_mode_for(ampdu, mcs, bw)`). Frames are the stamp padded to the
 video body size, `13 + blocks · (16 + symbol size)` (1405 B at every
 `fec.blocks_per_packet`), sent as stream 1
-through `RadioTx::send_bodies` in batches of three, so every
-`radio.tx_threads` sender stays busy. The drone counts frames `offered`
-and `blocked_pct`, the share of the dwell its submitter spent waiting for
-the device (the `UsbTxPool`'s space-wait counter; with `tx_threads = 1`
-the time inside the synchronous send).
+through `RadioTx::send_bodies` in batches of three. The drone counts
+frames `offered` and `blocked_pct`, the share of the dwell its sender
+spent inside the device's send call.
 
 The GS sums each CRC-clean frame's air size — the 26-byte QoS-Data
 header, the payload and the 4-byte FCS, counted once whether or not the
@@ -555,8 +553,7 @@ span_s = last frame's receive time − first frame's receive time
 with `nominal` the HT long-GI PHY rate (`rc::phy_rate_mbps`), rounded to
 0.01 and clamped to [0.05, 1.0] (`analyze_capacity`). The point is timed
 by the GS's receive clock, not the commanded dwell, because the drone's
-blast only *enqueues* for the dwell: its TX path (the `UsbTxPool` and the
-device's own queue) keeps airing after the blast returns, so the air is
+blast only *enqueues* for the dwell: the device's own queue keeps airing after the blast returns, so the air is
 busy for longer than 2 s and delivered bits over the dwell read high
 (past 1.0 at mcs0). Over the receive span the air was
 saturated throughout. n frames span n − 1 inter-arrival gaps, so the

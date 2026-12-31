@@ -165,7 +165,7 @@ struct SimOut {
 template <typename Loss>
 SimOut run(const std::array<UepLayerCfg, 2>& layers, Loss loss,
            uint64_t dur_ms, int single_layer = -1) {
-  UepEncoder enc(layers, /*flush_ms=*/15);
+  UepEncoder enc(layers);
   UepDecoder dec(layers, /*seq_horizon=*/512);
   SimOut out{};
   UnitAssembler asm_;
@@ -216,29 +216,6 @@ SimOut run(const std::array<UepLayerCfg, 2>& layers, Loss loss,
       if (single_layer < 0 && frame_i % 60 == 0) st = 0;
       feed(make_unit(st, seq[st]++, kFrameBytes), now);
       ++frame_i;
-    }
-    if (now % 100 == 0) {
-      auto polled = enc.poll(now);
-      sink(polled, now);
-    }
-  }
-  // Drain: flush the encoder. The flush_all()
-  // tail is the encoder's teardown flush, not live traffic the burst/GE
-  // channel is mid-cycle on — running it through loss.drop() re-applies a
-  // channel event that's "due" from the live phase to a one-off drain body,
-  // an artifact of the sim ending rather than a channel loss (confirmed via
-  // instrumentation: the tail body's drop coincided with the periodic
-  // channel's next scheduled kill on every affected config). Deliver it
-  // unconditionally, matching a real deployment where there is no "end".
-  uint64_t now = dur_ms;
-  for (auto& b : enc.flush_all()) {
-    ++out.bodies;
-    for (auto& d : dec.add_body(b.body.data(), b.body.size(), now)) {
-      auto unit = asm_.add(d);
-      int ds;
-      uint32_t dq;
-      if (!unit.empty() && read_tag(unit, &ds, &dq))
-        ++out.layer[(size_t)ds].delivered;
     }
   }
   return out;
