@@ -1,0 +1,8 @@
+config BR2_PACKAGE_MABUR_LUCKFOX
+	bool "mabur (Luckfox Pico, RV1103)"
+	default n
+	help
+	  maburd and maburcam for the Rockchip RV1103, built beforehand by
+	  tools/build-luckfox.sh. Rockchip's camera libraries exist for uClibc
+	  only and this image is glibc, so the package brings the uClibc
+	  loader and libraries along, in /oem/usr/lib.

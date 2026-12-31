@@ -71,7 +71,7 @@ export CPATH="$LUCKFOX_STAGING/include"
 # Same radio selection as tools/build-arm.sh: the 8812EU only.
 cmake -S . -B build-luckfox -DCMAKE_TOOLCHAIN_FILE=cmake/arm-luckfox.cmake \
   -DCMAKE_BUILD_TYPE=Release -DMABUR_BUILD_TESTS=OFF -DMABUR_BUILD_LINKBENCH=OFF \
-  -DMABUR_VENC=rkmpi -DMABUR_BOARD=luckfox-pico-rv1103 \
+  -DMABUR_VENC=rkmpi -DMABUR_BOARD=rv1103_fpv_luckfox-pico-mini-b \
   -DCMAKE_AR="$VENDOR/bin/$TRIPLE-ar" -DCMAKE_RANLIB="$VENDOR/bin/$TRIPLE-ranlib" \
   -DDEVOURER_JAGUAR1=OFF -DDEVOURER_8814=OFF -DDEVOURER_JAGUAR2_8822B=OFF \
   -DDEVOURER_JAGUAR2_8821C=OFF -DDEVOURER_JAGUAR3_8822C=OFF \
@@ -81,4 +81,22 @@ cmake --build build-luckfox -j"$(nproc)" --target maburd maburcam
 for exe in maburd maburcam; do
   "$VENDOR/bin/$TRIPLE-strip" build-luckfox/drone/$exe -o out/luckfox/$exe
 done
+
+# For an image without the SDK's own root filesystem (firmware/): the uClibc
+# loader and the vendor libraries, each told to look in /oem/usr/lib, where
+# that image keeps them apart from its glibc ones.
+MEDIA="$SDK/media"
+rm -rf out/luckfox/lib && mkdir out/luckfox/lib
+cp -L "$SYSROOT"/lib/{ld-uClibc.so.0,libc.so.0,libstdc++.so.6,libgcc_s.so.1} \
+  "$MEDIA/rockit/rockit/lib/lib32/librockit.so" \
+  "$MEDIA/isp/release_camera_engine_rkaiq_rv1106_$TRIPLE/lib/librkaiq.so" \
+  "$MEDIA/mpp/release_mpp_rv1106_$TRIPLE/lib/librockchip_mpp.so.1" \
+  "$MEDIA/rga/release_rga_rv1106_$TRIPLE/lib/librga.so" out/luckfox/lib/
+chmod u+w out/luckfox/lib/*
+nix-shell -p patchelf --run "patchelf --force-rpath --set-rpath /oem/usr/lib \
+  out/luckfox/lib/{librockit.so,librkaiq.so,librockchip_mpp.so.1,librga.so,libstdc++.so.6,libgcc_s.so.1}"
+cp "$SDK/sysdrv/drv_ko/rockit/release_rockit-ko_rv1106_arm/hpmcu_wrap.bin" out/luckfox/
+sed -n 's/^\(VERSION\|PATCHLEVEL\|SUBLEVEL\) = //p' "$SDK/sysdrv/source/kernel/Makefile" \
+  2>/dev/null | paste -sd. > out/luckfox/kernel-release || true
+git -C "$(sed -n 's/^DEVOURER_DIR:[A-Z]*=//p' build-luckfox/CMakeCache.txt)" rev-parse HEAD > out/luckfox/devourer-version
 "$VENDOR/bin/$TRIPLE-readelf" -d out/luckfox/maburd | grep -E 'NEEDED|R.*PATH'

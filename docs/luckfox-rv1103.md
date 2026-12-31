@@ -9,8 +9,10 @@ station needs no change beyond matching `RC_VERSION`.
 tried.** On a Luckfox Pico Mini B with the vendor's 5.10.110 image, `maburcam`
 gives 1152x648 at a steady 60.0 fps, 6 ms from capture to encoded frame, about
 20 % of the core and 10 MB of memory available. The picture is clean and a shade
-bluer than the full-size mode. The scene was still, so the encoder never went
-above about 4 Mbit/s: higher rates are untested.
+bluer than the full-size mode. With generated pictures the encoder holds 1 to
+24 Mbit/s, but its keyframes are far too big for a weak link until they are
+capped, which is not built:
+[`findings/2026-12-31-rv1103-encoder.md`](findings/2026-12-31-rv1103-encoder.md).
 
 ## What is different
 
@@ -56,13 +58,63 @@ On one core it pins nothing and leaves the TX writer at normal priority.
     tools/build-luckfox-sc3336.sh   # -> out/luckfox/sc3336.ko, iq/ (60 fps)
 
 The SDK's GCC 8.3 cannot compile mabur, so the first run builds GCC 13 over
-the SDK's own sysroot. Only the SDK's `tools/linux/toolchain/`, `media/` and
-`sysdrv/source/kernel/` are used.
+the SDK's own sysroot. Only the SDK's `tools/linux/toolchain/`, `media/`,
+`sysdrv/source/kernel/` and `sysdrv/drv_ko/rockit/` are used.
 
-**The SDK must be the one the board's image was built from.** The camera
-module loads only on its own kernel release, and the media libraries' structs
-change between versions. `adb shell uname -r` tells: 5.10.160 is the SDK's
-current `main`; for 5.10.110 check out commit `6a7f87806f` (July 2024).
+**The SDK must match the kernel of the image `maburd` will run on** (`uname -r`):
+the camera module loads only on its own kernel release, and the media
+libraries' structs change between versions. The firmware image below needs the
+SDK's current `main` (5.10.160). For a vendor image on 5.10.110 check out
+commit `6a7f87806f` (July 2024).
+
+## Firmware image
+
+`firmware/` builds a small image for the Mini B like it does for the other
+drones (OpenIPC's buildroot, its `rockchip-rv1106` kernel, `maburd`), in place
+of the vendor's with its Samba and Python. It boots, and on it
+`maburcam` gives the same steady 60 fps at 19 % of the core with 28 MB of memory
+available. The radio has not been tried on it.
+
+    export LUCKFOX_SDK=<luckfox-pico on main>
+    tools/build-luckfox.sh && tools/build-luckfox-sc3336.sh
+    firmware/builder.sh rv1103_fpv_luckfox-pico-mini-b
+
+Use a `FIRMWARE_DIR` no ssc338q board was built in. In
+`firmware/openipc/output/images/`:
+
+| File | Partition | What |
+|---|---|---|
+| `boot.img` | mtd3 `boot`, 4 MB | kernel and device tree |
+| `rootfs.ubi.rv1103` | mtd4 `oem`, 30 MB | the system (read-only squashfs) and a volume for settings |
+| `env.img` | mtd0 `env` | the kernel command line: root on mtd4, camera reservation 12 MB instead of 24 |
+
+U-Boot and the partition table stay the vendor's. So does the vendor's root
+filesystem in mtd6: with mtd0, mtd3 and mtd4 saved first, writing those three
+back restores the old system.
+
+What is particular about it:
+
+- **Two C libraries.** Rockchip's camera libraries exist for uClibc only, the
+  rest of the image is glibc. `maburd` is the uClibc build from
+  `tools/build-luckfox.sh`, with its own loader and libraries in `/oem/usr/lib`.
+- **The USB port does one thing at a time.** At boot it is a network card to the
+  computer: `ssh root@192.168.77.1`, which asks for a new password the first
+  time. It is a serial port too, with the kernel's boot messages and a login.
+  `usb-host` gives the port to the radio and starts `maburd`; a power cycle
+  brings ssh back. `maburd` therefore does not start by itself yet.
+- The 60 fps camera driver and its tuning file are included:
+  `maburcam /etc/mabur.toml` is the camera test.
+
+**`rockit.ko` must be loaded with the helper processor's firmware**
+(`hpmcu_wrap.bin` from the SDK, `load_rockchip` passes it). Without it the driver
+writes zero to physical address `0xe0` a few times a second. Any program can be
+loaded there, so random commands crash and files read back wrong. OpenIPC's own
+`load_rockchip` for this chip leaves the firmware out.
+
+If the board no longer boots or answers: hold BOOT while plugging it in, load
+`rv1106_download_*.bin` with Rockchip's `upgrade_tool db`, and write saved copies
+of `boot` (`wl 0x800`) and `env` (`wl 0x0`) back. The vendor's system in the last
+partition then starts again, with adb.
 
 ## Camera test, without the radio
 
@@ -92,7 +144,9 @@ mode needs work, which the counters cannot see. To undo, copy
 `sc3336.ko.stock` back and reboot. For the stock driver's 30 fps, change the
 config as its comment says.
 
-## Board setup
+## Board setup, on the vendor's image
+
+The firmware image above takes care of steps 1 and 3; step 2 applies to both.
 
 1. **USB must be in host mode.** The Pico has one USB port and the stock image
    makes it a device port, so the radio never appears. Set
