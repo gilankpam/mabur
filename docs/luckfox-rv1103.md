@@ -7,8 +7,9 @@ station needs no change beyond matching `RC_VERSION`.
 
 **Status: camera, encoder and radio run on a real board and link to the ground
 station; a proof of concept, not flown.** With an 8812EU on the firmware image
-below, the link carries 60 fps at 20 to 27 Mbps from the encoder on MCS4 at
-40 MHz with about 65 % of the core busy (about 48 % at 5 Mbps). On a Luckfox Pico Mini B with the vendor's 5.10.110 image, `maburcam`
+below, the link carries 1152x648 at 60 fps and 20 to 27 Mbps from the encoder
+on MCS4 at 40 MHz with about 65 % of the core busy (about 48 % at 5 Mbps), or
+1920x1080 at 60 fps and 10 Mbps with about 60 %. On a Luckfox Pico Mini B with the vendor's 5.10.110 image, `maburcam`
 gives 1152x648 at a steady 60.0 fps, 6 ms from capture to encoded frame, about
 20 % of the core and 10 MB of memory available. The picture is clean and a shade
 bluer than the full-size mode. With generated pictures the encoder holds 1 to
@@ -53,7 +54,8 @@ both sensor clocks multiplied by 29/17: the pixel clock from 51 to 87 MHz, the
 link from 510 to 870 Mbit/s a lane. The two must move together; with only the
 pixel clock raised the picture is shifted sideways and its edges are jagged. On
 one sensor, in a bright room and with the camera still, the picture is as clean
-as the 30 fps mode's and the frame rate a steady 60.0. The mode needs three
+as the 30 fps mode's and the frame rate a steady 60.0.
+`bundle/mabur.luckfox.toml` and the image select this mode. It needs three
 settings:
 
 - `venc.sensor_bin` pointing at its own tuning files: `out/luckfox/iq-1080`,
@@ -66,6 +68,15 @@ settings:
   ([`link-adaptation.md`](link-adaptation.md)) drops the droppable frames and
   the ground station shows 30 fps. At 10 Mbit/s the link holds 60 fps on MCS4 at
   40 MHz with about 60 % of the core busy.
+
+**The ground station's colour correction must be off for this drone**
+(`[colortrans] enable = false` in `maburplay.toml`, the page toggle on the web
+GS; mabur-ground `docs/colortrans.md`). It undoes the flattening that the other
+drones' sensor file applies on purpose. The SC3336's tuning files are the
+vendor's and give a normal picture, so the correction would distort it. The
+setting belongs to the ground station and does not follow the drone. On those
+drones the flattening also keeps frame sizes down at low bitrates; this build
+has no counterpart.
 
 The encoder does not mark its droppable frames in the stream the way the link
 reads them; it reports them beside it (`enRefType`). `publish()` sets the NAL
@@ -166,7 +177,7 @@ the board on a USB cable, so nothing is flashed. Do this before "Board setup".
 2. Copy the files, keeping the old module:
 
        adb shell mkdir -p /userdata/mabur
-       adb push out/luckfox/maburcam out/luckfox/iq bundle/mabur.luckfox.toml /userdata/mabur/
+       adb push out/luckfox/maburcam out/luckfox/iq out/luckfox/iq-1080 bundle/mabur.luckfox.toml /userdata/mabur/
        adb shell cp /oem/usr/ko/sc3336.ko /userdata/mabur/sc3336.ko.stock
        adb push out/luckfox/sc3336.ko /oem/usr/ko/sc3336.ko
        adb shell 'sync; reboot'
@@ -178,7 +189,7 @@ the board on a USB cable, so nothing is flashed. Do this before "Board setup".
 
 It prints a line per second, then `ok` or `FAIL` for the frame rate, the
 droppable frames and lost frames, with the CPU load and free memory. Pull
-`cam.h265` and look at it: wrong colours or a shifted picture mean the binned
+`cam.h265` and look at it: wrong colours or a shifted picture mean the camera
 mode needs work, which the counters cannot see. To undo, copy
 `sc3336.ko.stock` back and reboot. For the stock driver's 30 fps, change the
 config as its comment says.
@@ -204,7 +215,7 @@ The firmware image above takes care of steps 1 and 3; step 2 applies to both.
 
 Copy `out/luckfox/maburd` to `/usr/bin/`, `bundle/mabur.luckfox.toml` to
 `/etc/mabur.toml` and the pairing key to `/etc/mabur.key` (the camera module
-and `/userdata/mabur/iq` stay from the camera test), then run
+and the tuning files in `/userdata/mabur` stay from the camera test), then run
 `maburd -c /etc/mabur.toml` by hand. `bundle/S96mabur` works as the init
 script once that is good.
 

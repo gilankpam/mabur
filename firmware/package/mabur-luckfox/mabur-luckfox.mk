@@ -26,7 +26,7 @@ define MABUR_LUCKFOX_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 0644 -D $(@D)/hpmcu_wrap.bin $(TARGET_DIR)/lib/firmware/hpmcu_wrap.bin
 	$(INSTALL) -m 0755 -D $(MABUR_SRC_DIR)/bundle/S96mabur $(TARGET_DIR)/etc/init.d/mabur
 	$(INSTALL) -m 0644 -D $(MABUR_SRC_DIR)/bundle/mabur.luckfox.toml $(TARGET_DIR)/etc/mabur.toml
-	$(SED) 's|^sensor_bin = "[^"]*"|sensor_bin = "/usr/share/iqfiles"|' $(TARGET_DIR)/etc/mabur.toml
+	$(SED) 's|^sensor_bin = "[^"]*"|sensor_bin = "/usr/share/iqfiles-1080"|' $(TARGET_DIR)/etc/mabur.toml
 endef
 
 $(eval $(generic-package))
