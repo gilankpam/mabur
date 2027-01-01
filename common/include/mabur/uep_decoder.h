@@ -24,8 +24,8 @@ struct DecodedFrag {
   uint16_t enc_us = 0;        // enc_us of that body (0 = unknown)
   uint16_t air_ms = 0;        // air_ms of that body (0 = unknown)
   uint32_t sw_seq = 0;        // wire seq of the symbol this fragment came from
-  bool retx = false;          // set from SbiUnpackResult::retx: the carrying
-                              // body was a NACK retransmit (kRetxMark)
+  bool retx = false;          // the carrying packet was a NACK re-send
+                              // (sw::kRetxMark)
 };
 
 // Receiver mirror of UepEncoder: route a body by its stream id to that

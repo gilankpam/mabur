@@ -1,7 +1,6 @@
 #pragma once
-// TX side of the bench: app packets → SwEncoder → SbiPacker → complete SBI
-// radio bodies. Mirrors UepEncoder's single-layer wiring (common/src/
-// uep_encoder.cpp pack_envs/drain_layer) minus the UEP ladder — the bench
+// TX side of the bench: app packets → SwEncoder → complete radio bodies.
+// UepEncoder's single-layer wiring minus the UEP ladder — the bench
 // measures the link through the same encode path with one deliberate
 // stream. No Fragmenter: bench packets are already sized to fit one symbol.
 #include <cstdint>

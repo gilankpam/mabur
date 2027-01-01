@@ -1,5 +1,5 @@
 // linkbench-tx — drone-side link bench transmitter. Generates a paced,
-// sequenced test stream, encodes it with mabur's sliding-window+SBI FEC
+// sequenced test stream, encodes it with mabur's sliding-window FEC
 // (single stream, id 0xB0), and injects it via devourer at the chosen
 // channel/MCS/power.
 // Bring-up order mirrors maburd run_real_mode (drone/src/maburd/real_mode.cpp):

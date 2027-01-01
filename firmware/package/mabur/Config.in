@@ -5,7 +5,7 @@ config BR2_PACKAGE_MABUR
 	select BR2_PACKAGE_DEVOURER
 	help
 	  RTP-free FPV video link, drone side. maburd drives the SigmaStar
-	  MI encoder in-process, applies per-layer RS UEP FEC + SBI framing,
+	  MI encoder in-process, applies per-layer, per-frame Reed-Solomon FEC
 	  and injects over a Realtek 8812EU or 8812CU via the devourer userspace
 	  driver, with adaptive-link (RCF/DISC) feedback, air-clock pacing
 	  and MAX_RANGE failsafe. One daemon: the separate encoder process

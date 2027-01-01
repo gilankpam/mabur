@@ -10,7 +10,6 @@
 #include "mabur/link_key.h"
 #include "mabur/profile.h"
 #include "mabur/uep_encoder.h"
-#include "mabur/uep_encoder.h"
 #include "venc_cfg.h"  // VencCfg, VENC_RING_NAME — plain C99, host-safe
 
 namespace mabur {

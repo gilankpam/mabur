@@ -1,5 +1,5 @@
 #pragma once
-// RX side of the bench: SBI bodies (from RadioFrontend's BodyQueue) →
+// RX side of the bench: packets (from RadioFrontend's BodyQueue) →
 // stream filter → packet check → SwDecoder → bench-packet verification, with
 // cumulative counters snapshotted once a second by rx_main. Header-only and
 // devourer-free so the host e2e test drives it directly.
@@ -29,8 +29,8 @@ struct RxSnapshot {
                               // frames (max-seq advance estimator: reorder from
                               // the threaded TX feed's URB swaps is credited,
                               // not counted as loss)
-  uint64_t sub_blocks = 0;    // SBI sub-blocks scanned
-  uint64_t sub_crc_fail = 0;  // ...of which CRC16-failed (erasures)
+  uint64_t sub_blocks = 0;    // packets checked
+  uint64_t sub_crc_fail = 0;  // ...of which failed the check (erasures)
   uint64_t syms_delivered = 0;  // source symbols delivered as-is
   uint64_t syms_recovered = 0;  // symbols solved from repairs
   uint64_t syms_abandoned = 0;  // lost to the seq horizon, never recovered

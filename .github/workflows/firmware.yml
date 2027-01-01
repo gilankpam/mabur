@@ -24,6 +24,8 @@ on:
       - 'bundle/**'
       - 'firmware/**'
       - 'tools/release.py'
+      - 'tools/build-libusb-static.sh'
+      - 'tools/patches/**'
       - '.github/workflows/firmware.yml'
   workflow_dispatch:
 
