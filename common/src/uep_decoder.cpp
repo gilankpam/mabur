@@ -73,7 +73,7 @@ std::vector<DecodedFrag> UepDecoder::add_body(const uint8_t* body, size_t len,
   const bool retx = h.retx;
   if (ok) {
     const auto pkts = L.sw.add_symbol(body, sw::kSwHeaderLen + h.symbol_size, now_ms, hint,
-                                      body_crc_ok, retx);
+                                      retx);
     const auto& seqs = L.sw.last_out_seqs();
     for (size_t k = 0; k < pkts.size(); ++k) {
       const auto& pkt = pkts[k];
@@ -132,8 +132,7 @@ UepDecoder::LayerStats UepDecoder::stats(int sid) const {
                     L.sw.arr_expected(),   L.sw.arr_arrived(),
                     L.sw.arr_expected_stale(), L.sw.arr_arrived_stale(),
                     L.sw.arr_late(),
-                    L.bodies_corrupt,      L.subblocks_salvaged,
-                    L.sw.arr_salvage_only(),
+                    L.bodies_corrupt,
                     L.sw.syms_retx()};
 }
 

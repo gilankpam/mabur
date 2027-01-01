@@ -68,8 +68,6 @@ class SwDecoder {
   // Feeds one received envelope; returns app packets unpacked from every
   // symbol that became known (source first, cascades after). Malformed or
   // config-mismatched envelopes are counted and dropped, never applied.
-  // clean: the carrying body's FCS verdict (ArrivalTracker::on_source);
-  // decode is identical either way, only arr_salvage_only depends on it.
   // retx: the carrying body is a NACK retransmit (kRetxMark). It fixes
   // the video only: never touches the arrival
   // tracker, counts syms_retx (not delivered, not recovered), and a retx of
@@ -77,7 +75,6 @@ class SwDecoder {
   std::vector<std::vector<uint8_t>> add_symbol(const uint8_t* env, size_t len,
                                                uint64_t now_ms,
                                                SwBoundary b = SwBoundary::kNone,
-                                               bool clean = true,
                                                bool retx = false);
   // Wire seq of the symbol each packet of the last add_symbol() came from,
   // parallel to its return vector (cascade-recovered packets carry their
@@ -128,7 +125,6 @@ class SwDecoder {
   uint64_t arr_expected_stale() const { return arr_.expected_stale(); }
   uint64_t arr_arrived_stale() const { return arr_.arrived_stale(); }
   uint64_t arr_late() const { return arr_.late(); }
-  uint64_t arr_salvage_only() const { return arr_.salvage_only(); }
   // The ArrivalTracker guard this decoder was constructed with.
   // ArrivalTracker::kDefaultGuard if the constructor's arrival_guard arg was 0.
   uint32_t arrival_guard() const { return arr_guard_; }

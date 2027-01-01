@@ -158,8 +158,6 @@ int run_dry_run(const Config& cfg, uint8_t start_ch, const std::string& in_path,
   // build, so every route just answers "disabled") -- keeps host/dry-run
   // and real mode on one code path instead of special-casing it out.
   debug_http_start(cfg.venc.debug_port, cfg.venc.core.snapshot_quality);
-  // Deterministic replay output: the async FEC worker is never attached in
-  // dry-run mode (repair emission order would depend on thread timing).
   UepEncoder uep(cfg.uep_layers());
 
   // Probe stream: a probe body is the size of a full video packet.

@@ -47,14 +47,6 @@ void hot_loop(RealMode& m) {
 
   // Every repair is built on this thread as its part of the frame ends.
   UepEncoder uep(m.cfg.uep_layers());
-  // SPIKE length scan: MABUR_SPIKE_SWEEP=lo:hi steps the packet size by frame.
-  if (const char* sw = std::getenv("MABUR_SPIKE_SWEEP")) {
-    int lo = 0, hi = 0;
-    if (std::sscanf(sw, "%d:%d", &lo, &hi) == 2) {
-      uep.set_len_sweep(lo, hi);
-      std::fprintf(stderr, "maburd: SPIKE packet size scan %d..%d\n", lo, hi);
-    }
-  }
   uep.set_source_tap([&m](uint8_t sid, uint32_t seq, const uint8_t* env, size_t n) {
     if (sid == 0) m.retx.put(seq, env, n);  // base layer only (fec-nack)
   });
@@ -67,12 +59,12 @@ void hot_loop(RealMode& m) {
 
   // dq_split gauge: per-frame split of the
   // interval the wire's q_ms currently lumps together — venc-ring wait
-  // (loop-top → read return) and FEC/SBI-pack CPU (read return → push).
+  // (loop-top → read return) and FEC CPU (read return → push).
   // Hot-thread-owned, reported on the 5 s ring-stats cadence.
   mabur::WindowStat split_ring, split_cpu;  // split_cpu.n is the frame count
-  // sink_us: time inside the streaming sink (SBI patch + stamps +
+  // sink_us: time inside the streaming sink (header patch + stamps +
   // txq.push/notify) — the per-body wakeup-chain half of cpu_us; the
-  // remainder is the frag/GF/SBI-pack feed itself.
+  // remainder is the fragment + FEC feed itself.
   uint64_t split_sink_sum_us = 0;
 
   // Repair-build cost per layer: take_fec_gauge's sums are cumulative, so
@@ -179,15 +171,15 @@ void hot_loop(RealMode& m) {
       if (m.fps_rate_change.exchange(false, std::memory_order_relaxed))
         pipe.note_rate_change();
       // Streaming push: each body goes to the TxQueue
-      // the moment its SBI group seals, so the radio drains this frame's
-      // early bodies in parallel with the remaining GF256/SBI packing — an
+      // the moment its packet seals, so the radio drains this frame's
+      // early bodies in parallel with the remaining FEC work — an
       // accumulate-then-push shape serialized ~3.4 ms of that CPU in front
       // of an idle radio (au_first queue wait measured ~40 µs).
       // enqueued_ms/pushed_us are per-body actual-push stamps now, so the
       // wire q_ms is the true TxQueue wait, and the enc_us patch rides
       // inside the sink (last_enc_us() latches before the first sink call —
-      // see FramePipeline::encode's sink contract; the SBI header sits
-      // outside the FEC envelope, so post-pack patching stays CRC-safe).
+      // see FramePipeline::encode's sink contract; the durations sit in
+      // the packet header, outside the FEC symbol).
       // Air-clock admission: read the modelled backlog at this frame's
       // arrival, stamp it on every body of the AU (the decision input, so
       // airdrain.py can compare model vs measured per frame) and close the
@@ -239,7 +231,7 @@ void hot_loop(RealMode& m) {
       }
       // dq_split accounting: ring wait is loop-top → read return (the
       // interval during which this frame did not yet exist for us), CPU is
-      // read return → all bodies pushed (fragmentation + GF256 + SBI pack,
+      // read return → all bodies pushed (fragmentation + FEC,
       // now overlapped with the radio drain rather than in front of it).
       if (!first) {
         const uint64_t t_done_us = now_steady_us();
@@ -309,12 +301,11 @@ void hot_loop(RealMode& m) {
         const auto& p = fec_gauge_prev[sid];
         const uint64_t frame_end = g.frame_end_repairs - p.frame_end_repairs;
         const uint64_t frame_end_us = g.frame_end_us - p.frame_end_us;
-        // The name and the zero are what the bench analysis still reads.
         if (frame_end > 0)
           std::fprintf(stderr,
-              "maburd fec_worker sid=%d: backlog_drops=0 frame_end=%llu frame_end_us/rep=%llu\n",
+              "maburd fec sid=%d: frame_end=%llu frame_end_us/rep=%llu\n",
               sid, (unsigned long long)frame_end,
-              (unsigned long long)(frame_end ? frame_end_us / frame_end : 0));
+              (unsigned long long)(frame_end_us / frame_end));
         fec_gauge_prev[sid] = g;
       }
     }

@@ -22,7 +22,7 @@ for mcs in 0 1 2 3 4 5 6 7; do
       t0=$(date +%s)
       out=$(ssh -o BatchMode=yes -o ConnectTimeout=8 $DRONE \
         "timeout 40 /tmp/linkbench-tx --channel 149 --mcs $mcs --bitrate $rate \
-         --time 8 --overhead 0.15 --symbol-size $sym --bpb 4 --window 32 \
+         --time 8 --overhead 0.15 --symbol-size $sym --window 32 \
          --ldpc --stbc --pwr-mode none --tx-threads 4 2>&1" 2>/dev/null | tail -2)
       rc=$?
       t1=$(date +%s)

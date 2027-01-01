@@ -152,7 +152,7 @@ int main() {
   // 4-blocks-per-packet size), per-row lincomb vs lincomb_rows, unpadded (332,
   // 12 B scalar tail per row) and padded to the ring stride (336, what
   // SwEncoder::build_repair passes). MB/s counts row
-  // bytes read; us/repair is the number the fec_worker gauge reports.
+  // bytes read; us/repair is the frame_end_us/rep the drone log reports.
   // "hot": the same 32 rows every repair (L1-resident). "cold": a
   // 544-row ring (window + kSlackRows, 183 kB > L1) with the window
   // sliding one row per repair, as the encoder's ring does in situ.
@@ -201,8 +201,8 @@ int main() {
     std::printf("lincomb: %.1f MB/s\n", iters * 164.0 / dt / 1e6);
   }
 
-  // end-to-end encoder frames/s at 4 blocks per packet (symbol 332, w32,
-  // bpb 4, ov 0.5, 38 kB frames = 18 Mb/s at 60 fps), sync FEC (repairs
+  // end-to-end encoder frames/s (symbol 332, w32,
+  // ov 0.5, 38 kB frames = 18 Mb/s at 60 fps), sync FEC (repairs
   // inline, so this is feed + repair CPU on one thread): the copy/alloc
   // diet's A/B number.
   {
@@ -233,12 +233,12 @@ int main() {
       now += 16;
     }
     auto dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    std::printf("encoder 4-block 332/w32/bpb4/ov0.5 38kB: %.0f frames/s, %.2f ms/frame, %llu bodies %llu B\n",
+    std::printf("encoder 332/w32/ov0.5 38kB: %.0f frames/s, %.2f ms/frame, %llu bodies %llu B\n",
                 nframes / dt, dt / nframes * 1e3,
                 (unsigned long long)bodies, (unsigned long long)bytes);
   }
 
-  // end-to-end encoder frames/s at bench geometry (symbol 164, bpb 8,
+  // end-to-end encoder frames/s at bench geometry (symbol 164,
   // window 128, overhead 0.75 literal — airtime-balance-uep deleted the
   // kUepRefOverhead ladder; 0.75 reproduces the exact value before that
   // byte-for-byte (kUepRefOverhead was flat 0.50 at every index after the

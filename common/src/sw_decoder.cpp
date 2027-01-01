@@ -60,11 +60,11 @@ void SwDecoder::mark_transition() {
 // admit/drop checks must use. base_ only catches up to newest_v_ - horizon_
 // after the first `horizon` symbols; for that opening window base_ sits AT
 // the first source seen, so any earlier-or-reordered source (leading loss in
-// a join burst, or merely a lower seq that arrived after a higher one at
-// bpb=1 where each symbol is its own air frame) tested `< base_` and was
+// a join burst, or merely a lower seq that arrived after a higher one where
+// each symbol is its own air frame) tested `< base_` and was
 // dropped stale — never delivered, recovered, nor abandoned. Whole RTP
 // packets vanished with every loss counter frozen (seen on hardware as
-// bpb=1 big-symbol video corruption). Using the horizon floor admits them
+// video corruption). Using the horizon floor admits them
 // during the join window and is identical to base_ in steady state.
 uint64_t SwDecoder::live_floor() const { return newest_v_ - horizon_; }
 
@@ -243,7 +243,7 @@ void SwDecoder::ingest(uint64_t v, std::vector<uint8_t> sym, Origin origin,
 
 std::vector<std::vector<uint8_t>> SwDecoder::add_symbol(const uint8_t* env, size_t len,
                                                         uint64_t now_ms, SwBoundary b,
-                                                        bool clean, bool retx) {
+                                                        bool retx) {
   last_out_seqs_.clear();
   std::vector<std::vector<uint8_t>> out;
   sw::SwHeader h;
@@ -292,7 +292,7 @@ std::vector<std::vector<uint8_t>> SwDecoder::add_symbol(const uint8_t* env, size
     // line counts late. A retransmit never touches the tracker (option A):
     // it is the drone answering a NACK, not the channel delivering.
     if (!retx) {
-      arr_.on_source(v, arr_stale_end(), clean);
+      arr_.on_source(v, arr_stale_end());
       arr_.advance(v, arr_stale_end());
     }
     if (v < live_floor() || known_.count(v)) {

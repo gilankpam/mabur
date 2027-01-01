@@ -60,7 +60,7 @@ struct NackInputs {           // all sid 0
   std::function<double()> util;                                 // ladder util input, sid 0
   double down_util = 0.35;
   uint64_t gap_timeout_ms = 50;
-  // SPIKE: exact knowledge about a missing seq, when the receiver has it:
+  // Exact knowledge about a missing seq, when the receiver has it:
   // 1 = lost and its frame cannot heal (ask now), 0 = not proven lost, or its
   // frame can still heal (do not ask), -1 = unknown (the settle wait applies).
   std::function<int(uint32_t)> verdict;

@@ -20,9 +20,9 @@ struct DecodedFrag {
                               // this fragment (repair-recovered fragments
                               // carry the COMPLETING body's stamp — a
                               // deliberate approximation). 0 = unknown (tests).
-  uint16_t q_ms = 0;          // SBI q_ms of that body (0 = unknown)
-  uint16_t enc_us = 0;        // SBI enc_us of that body (0 = unknown)
-  uint16_t air_ms = 0;        // SBI air_ms of that body (0 = unknown)
+  uint16_t q_ms = 0;          // q_ms of that body (0 = unknown)
+  uint16_t enc_us = 0;        // enc_us of that body (0 = unknown)
+  uint16_t air_ms = 0;        // air_ms of that body (0 = unknown)
   uint32_t sw_seq = 0;        // wire seq of the symbol this fragment came from
   bool retx = false;          // set from SbiUnpackResult::retx: the carrying
                               // body was a NACK retransmit (kRetxMark)
@@ -111,10 +111,7 @@ class UepDecoder {
              arr_arrived_stale = 0, arr_late = 0;
     // Bodies the radio delivered with a failed frame check: counted, never
     // decoded. subblocks_failed above counts clean bodies that do not parse.
-    // subblocks_salvaged and arr_salvage_only stay zero: nothing is taken
-    // out of a damaged body.
-    uint64_t bodies_corrupt = 0, subblocks_salvaged = 0;
-    uint64_t arr_salvage_only = 0;
+    uint64_t bodies_corrupt = 0;
     // Symbols first made known by a NACK retransmit body (fec-nack,
     // SwDecoder::syms_retx): neither delivered nor recovered.
     uint64_t syms_retx = 0;
@@ -138,7 +135,7 @@ class UepDecoder {
         : sw(cfg.fec, seq_horizon, arrival_guard) {}
     SwDecoder sw;
     uint64_t bodies = 0, subblocks_failed = 0;
-    uint64_t bodies_corrupt = 0, subblocks_salvaged = 0;
+    uint64_t bodies_corrupt = 0;
     // --- transition-attribution boundary ---
     // These drive the kPre/kPost hint handed to SwDecoder::add_symbol (which is
     // what splits syms_abandoned into stale/current) and the shipped close_ms

@@ -171,7 +171,7 @@ class SwEncoder {
   bool frame_active_ = false;
   size_t frame_front_ = 0;
   size_t frame_seals_ = 0;
-  // SPIKE: the frame's packets carry its number and counts (kFlagFrame).
+  // The frame's packets carry its number and counts (kFlagFrame).
   // Only a frame that holds every repair to its end has a repair count
   // known at its first source.
   bool frame_info_ = false;

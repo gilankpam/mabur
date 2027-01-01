@@ -26,7 +26,7 @@ namespace mabur::sw {
 constexpr uint16_t kSwMagic = 0xF5C1;
 constexpr size_t kSwHeaderLen = 21;
 constexpr uint8_t kFlagRepair = 0x01;
-// SPIKE: the packet describes its frame. window_len = the frame's source
+// The packet describes its frame. window_len = the frame's source
 // count n (sources and repairs alike); repair_key = frame number (high 16
 // bits, one counter across the layers, so it orders frames as sent), the
 // packet's index among the frame's sources or among its repairs (bits 8-15),

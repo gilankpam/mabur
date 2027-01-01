@@ -18,7 +18,7 @@ namespace mabur {
 // The max() clamp makes the model leaky: once the air catches up the
 // backlog is 0 and any accumulated pricing error is gone (same floor the
 // GS-side airdrain.py replay uses). Booked from ACTUAL emitted body bytes
-// (SBI/frag framing and repair quantization included), never from
+// (header and fragment framing and repair quantization included), never from
 // len*(1+ov) -- docs/airtime-model.md §1 measured a ~2x gain error in the
 // naive formula. `efficiency` and `body_us` are calibration knobs
 // (config air_clock.*): nominal PHY rate ignores preamble/SIFS, the

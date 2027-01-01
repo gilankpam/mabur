@@ -29,7 +29,7 @@ inline std::array<UepLayerCfg, 2> video_layers(double overhead) {
 struct UepBody {
   uint8_t stream_id;
   std::vector<uint8_t> body;
-  // Steady-clock ms at TxQueue push; the tx thread turns it into the SBI
+  // Steady-clock ms at TxQueue push; the tx thread turns it into the header's
   // q_ms duration at pop. 0 = never stamped (dry-run, tests) → q_ms 0 =
   // unknown on the wire. Drone-local, never serialized itself.
   uint32_t enqueued_ms = 0;
@@ -47,7 +47,7 @@ struct UepBody {
 // Receives each body the instant its packet seals, while later packets
 // of the same frame are still being built. The hot loop's sink hands the
 // body straight to the TxQueue so the radio drains in parallel with the
-// remaining GF256/SBI CPU (dq-spike: the accumulate-then-push
+// remaining FEC CPU (dq-spike: the accumulate-then-push
 // shape serialized ~3.4 ms of that CPU in front of an idle radio).
 using UepBodySink = std::function<void(UepBody&&)>;
 
@@ -99,13 +99,10 @@ class UepEncoder {
   // Sets one layer's FEC overhead to ov, literal (apply_op_to_uep's and the
   // debug-HTTP override's knob).
   void set_layer_overhead(int stream_id, double ov);
-  // SPIKE length scan: frame k goes out at symbol size lo + k % (hi - lo + 1)
-  // where the frame fits one window at that size. lo >= hi turns it off.
-  void set_len_sweep(int lo, int hi) { sweep_lo_ = lo; sweep_hi_ = hi; }
 
   void set_shed(int stream_id, bool shed);
 
-  // SPIKE (fec-nack): install/clear the source-envelope tap (see UepSourceTap).
+  // Install/clear the source-envelope tap (see UepSourceTap).
   void set_source_tap(UepSourceTap tap);
 
   // True — and the drop is booked in dropped(stream_id) — when that layer is
@@ -129,7 +126,7 @@ class UepEncoder {
     int usable;
     bool shed = false;
     uint64_t dropped_count = 0;
-    const UepSourceTap* tap = nullptr;  // SPIKE (fec-nack): UepEncoder::tap_ or null
+    const UepSourceTap* tap = nullptr;  // UepEncoder::tap_ or null
 
     Layer(const UepLayerCfg& cfg, uint8_t sid, uint32_t initial_seq)
         : sw([&] { SwConfig c = cfg.fec; c.sid = sid; return c; }(), initial_seq),
@@ -141,12 +138,10 @@ class UepEncoder {
   // The hot-path envelope sink: one envelope in, at most one body out to
   // sink (copy/alloc diet — no envelope vectors in between).
   static SwEnvSink env_sink(Layer& layer, const UepBodySink& sink);
-  UepSourceTap tap_;  // SPIKE (fec-nack)
+  UepSourceTap tap_;
 
   std::array<Layer, 2> layers_;
-  // SPIKE length scan: packet (symbol) sizes [lo, hi] stepped by frame number.
-  int sweep_lo_ = 0, sweep_hi_ = 0;
-  uint16_t frame_no_ = 0;   // SPIKE: one counter across the layers, sent in every packet
+  uint16_t frame_no_ = 0;   // one counter across the layers, sent in every packet
 };
 
 }  // namespace mabur

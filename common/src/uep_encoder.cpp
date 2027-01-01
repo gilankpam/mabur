@@ -63,12 +63,6 @@ void UepEncoder::add_frame(int stream_id, const uint8_t* data, size_t len,
   size_t sym = 0;
   if (len > 0) {
     usable = static_cast<int>((len + n - 1) / n);
-    if (sweep_hi_ > sweep_lo_) {
-      // SPIKE length scan: frame k is sent at a packet size set by its number.
-      const int u = sweep_lo_ + frame_no_ % (sweep_hi_ - sweep_lo_ + 1) -
-                    static_cast<int>(Fragmenter::kHdrLen) - 2;
-      if (u >= 1 && u <= layer.usable && Fragmenter::chunk_count(len, u) <= win) usable = u;
-    }
     n = Fragmenter::chunk_count(len, usable);
     sym = static_cast<size_t>(usable) + Fragmenter::kHdrLen + 2;
   }

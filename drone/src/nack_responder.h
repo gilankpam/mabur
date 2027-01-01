@@ -1,14 +1,14 @@
 #pragma once
 // Software NACK answer (fec-nack), RX thread. Verified request -> ring
-// lookups -> fresh SBI bodies marked retx -> TxQueue head, under a token
+// lookups -> fresh bodies marked retx -> TxQueue head, under a token
 // bucket of nack.air_pct of the base layer's delivered capacity,
 // nack.burst_ms of that capacity deep (flight 0026: a fixed 64-symbol depth
 // was 4 ms of air at rung 5 and 30 ms at rung 0, and refused half of every
 // cascade's requests). A repeat-flagged request is answered twice (and
-// draws two tokens per symbol). The bucket, packer and scratch envelope are
+// draws two tokens per symbol). The bucket and scratch envelope are
 // RX-thread-only; the ring is lock-free. The caller pushes the bodies as
 // UepBody stream_id 0, so RadioTx::build_frame and the air clock see plain
-// base-layer bodies; the retx mark lives only in the SBI stream byte, which
+// base-layer bodies; the retx mark lives only in the header's stream byte, which
 // the GS routes as base and decodes as a retransmit.
 #include <cstddef>
 #include <cstdint>

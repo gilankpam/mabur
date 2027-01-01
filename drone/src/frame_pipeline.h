@@ -91,8 +91,8 @@ class FramePipeline {
   // unknown), latched by encode() right after the shed check — a shed frame
   // returns before it, so this stays at the prior non-shed value. The
   // hot-thread push site (drone/src/maburd/hot_thread.cpp) reads this back to patch
-  // sw::set_enc_us into every body encode() just returned, since the SBI
-  // header sits outside the FEC envelope and can only be patched post-pack.
+  // sw::set_enc_us into every body encode() just returned, since the
+  // duration sits in the packet header and is patched once the packet is built.
   uint16_t last_enc_us() const { return last_enc_us_; }
 
   // Frames where the producer ENHANCE flag and the TRAIL_N scan disagreed.

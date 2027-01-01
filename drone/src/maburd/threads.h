@@ -49,7 +49,7 @@ inline uint64_t now_steady_ms() {
 }
 
 // µs sibling for the dq_split gauge: the intervals it separates (venc-ring
-// wait 0–5 ms, FEC/SBI CPU, queue wait) are each of the same order as
+// wait 0–5 ms, FEC CPU, queue wait) are each of the same order as
 // now_steady_ms()'s 1 ms quantum, so a ms clock cannot split them.
 inline uint64_t now_steady_us() {
   return static_cast<uint64_t>(

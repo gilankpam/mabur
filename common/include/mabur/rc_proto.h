@@ -62,7 +62,7 @@ constexpr uint16_t RC_MAGIC = 0x5243;  // "RC"
 // vtx_nonce + flags and Telem flags bit1. Flag day.
 // Bumped 14 -> 15: T_NACK's final layout (GS->drone selective-repeat
 // request, counter + sid + repeat flag + up to kMaxNackEntries runs)
-// replaces the spike's wire; Telem gains nack_rx/retx_syms/retx_refused.
+// replaces its first draft; Telem gains nack_rx/retx_syms/retx_refused.
 // Bumped 15 -> 16: RCF gains snr_off (phase lock: the GS's sensor-rate
 // steering offset, level-triggered in every RCF).
 // Bumped 16 -> 17: T_MAV (MAVLink tunnel, both directions) and CAP_MAVLINK.

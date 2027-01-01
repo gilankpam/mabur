@@ -467,7 +467,7 @@ void tx_writer_loop(RealMode& m) {
 
     batch.clear();
     if (m.txq.pop_batch(batch, 3, 5) == 0) continue;
-    // Patch each body's SBI q_ms with its queue wait (see q_wait.h) and fold the worst into the window max.
+    // Patch each body's q_ms with its queue wait (see q_wait.h) and fold the worst into the window max.
     const uint32_t pop_ms = static_cast<uint32_t>(now_steady_ms());
     const uint64_t pop_us = now_steady_us();
     for (auto& b : batch) {

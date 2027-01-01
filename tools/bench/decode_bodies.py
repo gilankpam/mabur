@@ -104,7 +104,7 @@ def main():
     ap.add_argument("--drop-pct", type=float, default=0.0); ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--min-critical", type=float, default=1.0)  # delivery floor under loss
     ap.add_argument("--expect-mcs", type=int); ap.add_argument("--after", type=int, default=0)
-    ap.add_argument("--stream", type=int, help="restrict --expect-mcs to this SBI stream_id")
+    ap.add_argument("--stream", type=int, help="restrict --expect-mcs to this stream_id")
     ap.add_argument("--max-stream", type=int, default=1,
                      help="only require fixture frames whose UEP stream "
                           "classification is <= this value to round-trip; "
