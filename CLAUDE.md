@@ -115,6 +115,7 @@ Two kinds of doc, two rules:
 | MAVLink tunnel (`T_MAV`, ids, the drone component's routing/heartbeat), the GS MAVLink UDP endpoint and its trust boundary, the over-the-air update's messages, FTP subset and update-only session | docs/mavlink.md (+ docs/rc-protocol.md "Update-only session") |
 | updating the drone's `maburd` over the radio: the `/tmp/mabur-up` files, install, trial, rollback, manual recovery, `sysupgrade` after an OTA | `docs/deploy.md` "Over-the-air update" |
 | drone config parameters over MAVLink (`PARAM_EXT_*` table, applying a set, `.pre-param`, ordering rules, `ParamClient`, mavparam.py) | docs/vtx-config-mavlink.md; the web GS VTX tab → mabur-ground's [`docs/web-gs.md`](https://github.com/gilankpam/mabur-ground/blob/master/docs/web-gs.md) |
+| the Rockchip RV1103 build (Luckfox Pico + SC3336): `drone/venc_rkmpi/`, `MABUR_VENC`, `tools/build-luckfox.sh` | `docs/luckfox-rv1103.md` |
 | radio/PHY below mabur | `third_party/devourer/CLAUDE.md` |
 
 Design specs and plans live in `docs/superpowers/` — **gitignored**, so

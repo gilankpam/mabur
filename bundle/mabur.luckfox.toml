@@ -1,0 +1,31 @@
+# maburd on the Luckfox Pico (RV1103) with the SC3336 camera. A proof of
+# concept: docs/luckfox-rv1103.md. Copy to /etc/mabur.toml.
+
+[radio]
+channels = [40, 64, 112, 144]   # the channel set; same as the ground station's
+
+[link]
+key_file = "/etc/mabur.key"     # pairing key; same file on the ground station
+
+[venc]
+# 1920x1080 at 60 fps is the centre of the picture, not all of it, and needs
+# the patched sc3336.ko. For the whole picture at 60 fps set size = "1152x648"
+# and sensor_bin to the iq folder (on the image /usr/share/iqfiles); the
+# [encoder] cap below is then not needed. The stock driver gives 30 fps: then
+# set fps = 30, size up to "1920x1080", sensor_bin = "/oem/usr/share/iqfiles".
+sensor_bin = "/userdata/mabur/iq-1080"   # here a DIRECTORY: the camera's rkaiq tuning files
+size = "1920x1080"
+fps = 60
+slices = 1                      # slice split is not ported
+
+[encoder]
+# At 1920x1080 the one core cannot keep up above about 12 Mbit/s, and the link
+# falls to 30 fps.
+bitrate_max_kbps = 10000
+
+[record]
+enable = false                  # not ported
+
+[msp]
+enable = true                   # the flight controller's OSD
+serial = "/dev/ttyS4"           # UART4: TX pin 11, RX pin 10. "/dev/ttyS3" is UART3: TX pin 12, RX pin 13

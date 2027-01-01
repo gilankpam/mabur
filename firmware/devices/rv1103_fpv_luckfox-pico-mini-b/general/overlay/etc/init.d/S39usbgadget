@@ -1,0 +1,31 @@
+#!/bin/sh
+# The Mini B's only port is USB. This kernel's built-in gadget makes the board
+# a network card and a serial port to the computer it is plugged into: ssh at
+# 192.168.77.1, and a login on the serial port should the network fail.
+# `usb-host` turns the port over to the radio until the next boot.
+
+MODE=/sys/devices/platform/ff3e0000.usb2-phy/otg_mode
+
+case "$1" in
+	start)
+		echo "Starting USB network..."
+		echo peripheral > $MODE
+		(while [ -c /dev/ttyGS0 ]; do getty -L ttyGS0 115200 vt100; sleep 1; done) > /dev/null 2>&1 < /dev/null &
+		ifconfig usb0 192.168.77.1 netmask 255.255.255.0 up || exit 1
+		cat > /tmp/udhcpd.conf <<-END
+			start 192.168.77.10
+			end 192.168.77.20
+			interface usb0
+			option subnet 255.255.255.0
+			lease_file /tmp/udhcpd.leases
+		END
+		: > /tmp/udhcpd.leases
+		udhcpd /tmp/udhcpd.conf
+		;;
+	stop)
+		;;
+	*)
+		echo "Usage: $0 {start|stop}"
+		exit 1
+		;;
+esac

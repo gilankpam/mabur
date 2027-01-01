@@ -1,0 +1,19 @@
+#!/bin/sh
+MODULE=/lib/modules/5.10.160/rockchip
+
+modprobe video_rkcif
+modprobe video_rkisp
+modprobe phy-rockchip-csi2-dphy-hw
+modprobe phy-rockchip-csi2-dphy
+modprobe sc3336
+
+echo 1 > /sys/module/video_rkcif/parameters/clr_unready_dev
+echo 1 > /sys/module/video_rkisp/parameters/clr_unready_dev
+
+modprobe rga3
+insmod $MODULE/mpp_vcodec.ko
+# Without this firmware for the chip's helper processor, rockit keeps zeroing
+# physical address 0xe0, which corrupts whatever program is loaded there.
+MCU=/lib/firmware/hpmcu_wrap.bin
+[ -s $MCU ] || { echo "no $MCU: not loading rockit" >&2; exit 1; }
+insmod $MODULE/rockit.ko mcu_fw_path=$MCU mcu_fw_addr=0xff6fe000 isp_max_h=1296

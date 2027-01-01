@@ -110,6 +110,25 @@ build_uboot() {
     echo_c 33 " the U-Boot environment, including ethaddr, with it.)"
 }
 
+# The Luckfox's own U-Boot stays. It boots a FIT from the "boot" partition and
+# takes the kernel command line from the environment, so package both that way.
+pack_luckfox() {
+    local out="${FIRMWARE_DIR}/output" linux fit
+    linux=$(ls -d "${out}"/build/linux-custom)
+    fit=$(mktemp -d)
+    cp "${linux}/arch/arm/boot/zImage" "${fit}/kernel"
+    cp "${linux}/arch/arm/boot/dts/${DEVICE/#*_fpv_/rv1103g-}.dtb" "${fit}/fdt"
+    cp "${linux}/resource.img" "${fit}/resource"
+    sed -e 's/arch = ""/arch = "arm"/' -e 's/compression = ""/compression = "none"/' \
+        "${linux}/boot.its" > "${fit}/boot.its"
+    (cd "${fit}" && PATH="${out}/host/bin:${PATH}" mkimage -E -p 0x800 -f boot.its boot.img)
+    [ "$(stat -c %s "${fit}/boot.img")" -le $((4 * 1024 * 1024)) ] ||
+        { echo "error: boot.img does not fit its 4 MB partition" >&2; exit 1; }
+    cp "${fit}/boot.img" "${out}/images/boot.img"
+    "${out}/host/bin/mkenvimage" -s 0x40000 -p 0 -o "${out}/images/env.img" "${BUILDER_DIR}/${ITEM}/luckfox-env.txt"
+    rm -rf "${fit}"
+}
+
 copy_extra_packages() {
     extra_package=${BUILDER_DIR}/package
     firmware_package=${FIRMWARE_DIR}/general/package
@@ -165,7 +184,7 @@ write_build_info() {
 }
 
 if [ -z "${DEVICE}" ]; then
-    echo "usage: $0 <board>   (one of: $(cd "${BUILDER_DIR}/devices" && ls -d ssc*_fpv_* | tr '\n' ' '))" >&2
+    echo "usage: $0 <board>   (one of: $(cd "${BUILDER_DIR}/devices" && ls -d *_fpv_* | tr '\n' ' '))" >&2
     exit 2
 fi
 ITEM=$(cd "${BUILDER_DIR}" && find devices -name "${DEVICE}_defconfig" | cut -d/ -f1,2)
@@ -181,7 +200,7 @@ fi
 export DEVOURER_VERSION
 # The kernel commit the board's defconfig pins (its tarball URL ends in it).
 KERNEL_REF=$(sed -n 's|^BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION=".*/archive/\([0-9a-f]\{40\}\)\.tar\.gz"$|\1|p' \
-    "${BUILDER_DIR}/${ITEM}/br-ext-chip-sigmastar/configs/${DEVICE}_defconfig")
+    "${BUILDER_DIR}/${ITEM}"/br-ext-chip-*/configs/"${DEVICE}_defconfig")
 [ -n "${KERNEL_REF}" ] || { echo "error: ${DEVICE}_defconfig does not pin a kernel commit" >&2; exit 1; }
 
 echo_c 31 "\nBuilding ${DEVICE} (mabur from ${MABUR_SRC_DIR})"
@@ -191,15 +210,50 @@ cd "${FIRMWARE_DIR}"
 echo_c 33 "\nCopying extra packages"
 copy_extra_packages
 echo_c 33 "\nCopying device files"
-# Every board here is a mabur drone on the same SSC338Q boot chain, so the
+# Every ssc338q board is a mabur drone on the same boot chain, so the
 # shared overlay (rcS, load_sigmastar, sensor bins, ...) lives once in
 # devices/_mabur-common and the board dir, copied on top, holds only what
 # differs (defconfig, customizer.sh).
-cp -af "${BUILDER_DIR}"/devices/_mabur-common/* "${FIRMWARE_DIR}"
+case "${DEVICE}" in
+    ssc338q_*) cp -af "${BUILDER_DIR}"/devices/_mabur-common/* "${FIRMWARE_DIR}" ;;
+    rv1103_*)
+        # A shared tree would leave the SigmaStar init scripts in this image.
+        [ ! -e "${FIRMWARE_DIR}/general/overlay/etc/init.d/S00cpuboost" ] ||
+            { echo "error: ${FIRMWARE_DIR} was used for an ssc338q board; set FIRMWARE_DIR to another directory" >&2; exit 1; }
+        [ "$(cat "${MABUR_SRC_DIR}/out/luckfox/kernel-release" 2>/dev/null)" = 5.10.160 ] ||
+            { echo "error: run tools/build-luckfox.sh and -sc3336.sh with a 5.10.160 LUCKFOX_SDK first" >&2; exit 1; }
+        # What that maburd was built with, for build-info.txt.
+        DEVOURER_VERSION=$(cat "${MABUR_SRC_DIR}/out/luckfox/devourer-version")
+        ;;
+esac
 cp -af "${BUILDER_DIR}/${ITEM}"/* "${FIRMWARE_DIR}"
+case "${DEVICE}" in rv1103_*)
+    # Root logs in without a password, and without OpenIPC's first-login step
+    # that asks for one: the USB port and the serial pins are this board's
+    # only ways in, and a script cannot pass that step.
+    sed -i 's|^\(root:.*\):/usr/sbin/openipc-claim$|\1:/bin/sh|' general/overlay/etc/passwd
+    grep -q '^root:.*:/bin/sh$' general/overlay/etc/passwd ||
+        { echo "error: general/overlay/etc/passwd: root's shell is not the one builder.sh replaces" >&2; exit 1; }
+    ;;
+esac
 
 echo_c 33 "\nBuilding the device"
+# Buildroot does not see that these packages' local files changed, nor that
+# the kernel's patches did (camera driver, device tree): a changed patch
+# rebuilds the kernel, and linux-patcher with it, whose copy of the modules
+# would win otherwise.
+case "${DEVICE}" in rv1103_*)
+    STALE="br-mabur-luckfox-dirclean br-rockchip-osdrv-rv11xx-dirclean"
+    PATCH_SUM=$(cat "${MABUR_SRC_DIR}/drone/venc_rkmpi/sc3336-60fps.patch" \
+        "${BUILDER_DIR}/${ITEM}/br-ext-chip-rockchip/board/rv1106/luckfox-pico-mini-b.patch" | sha256sum)
+    [ "$(cat output/kernel-patches.sum 2>/dev/null)" = "${PATCH_SUM}" ] ||
+        STALE="${STALE} br-linux-dirclean br-linux-patcher-dirclean"
+    make BOARD="${DEVICE}" ${STALE}
+    ;;
+esac
 make BOARD="${DEVICE}"
+case "${DEVICE}" in rv1103_*) echo "${PATCH_SUM}" > output/kernel-patches.sum ;; esac
+case "${DEVICE}" in rv1103_*) pack_luckfox ;; esac
 build_uboot
 write_build_info
 echo_c 35 "\nDone: ${FIRMWARE_DIR}/output/images"
