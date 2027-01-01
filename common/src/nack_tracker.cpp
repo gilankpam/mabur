@@ -118,8 +118,13 @@ std::optional<rc::Nack> NackTracker::poll(uint64_t now_ms, const NackInputs& in)
   for (auto& [s, e] : entries_) {
     if (e.dead || e.tries >= cfg_.max_tries) continue;
     const uint64_t since = e.tries == 0 ? e.first_missing_ms : e.last_sent_ms;
-    const uint64_t wait = e.tries == 0 ? static_cast<uint64_t>(settle_ms_)
-                                       : static_cast<uint64_t>(cfg_.repeat_ms);
+    uint64_t wait = e.tries == 0 ? static_cast<uint64_t>(settle_ms_)
+                                 : static_cast<uint64_t>(cfg_.repeat_ms);
+    if (e.tries == 0 && in.verdict) {
+      const int v = in.verdict(s);
+      if (v == 0) continue;   // not proven lost, or its frame can still heal
+      if (v == 1) wait = 0;   // proven lost and the frame is dead: ask now
+    }
     if (now_ms < since + wait) continue;
     const uint64_t deadline = e.first_missing_ms + in.gap_timeout_ms;
     if (now_ms + static_cast<uint64_t>(cfg_.min_lead_ms) > deadline) {

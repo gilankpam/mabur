@@ -3,13 +3,40 @@ sw_encoder.cpp / sw_decoder.cpp). This is the authority for the frozen wire
 contract: gen_vectors.py derives tests/vectors/sw.json from it, and
 tools/bench/decode_bodies.py decodes maburd output with it. Deterministic —
 no randomness, no time."""
+import functools
 import struct
 
 M64 = (1 << 64) - 1
-SW_MAGIC = 0xF541
-SW_HDR = struct.Struct("<HBHIBI")  # magic, flags, symbol_size, seq, window_len, repair_key
-SW_HDR_LEN = 14
+SW_MAGIC = 0xF5C1
+# magic, q_ms, enc_us, air_ms, crc, sid, flags, symbol_size, seq, window_len, repair_key
+SW_HDR = struct.Struct("<HHHHBBHIBI")
+SW_HDR_LEN = 21
 FLAG_REPAIR = 0x01
+FLAG_FRAME = 0x02    # a frame's packet: window_len = its source count, key = frame_no<<16 | idx<<8 | r
+RETX_MARK = 0x80
+STREAM_ID_MASK = 0x7F
+
+
+def pack(sid, flags, seq, wl, key, sym):
+    """One packet: header (durations zero) + symbol."""
+    return SW_HDR.pack(SW_MAGIC, 0, 0, 0, sid, flags, len(sym), seq, wl, key) + bytes(sym)
+
+
+def peek_sid(body):
+    """Stream id (low 7 bits), or None on a short or bad-magic header."""
+    if len(body) < SW_HDR_LEN or struct.unpack_from("<H", body)[0] != SW_MAGIC:
+        return None
+    return body[8] & STREAM_ID_MASK
+
+
+def verify(body):
+    """The packet (trailing bytes cut) if it is whole, else None. Does not detect damage."""
+    if peek_sid(body) is None:
+        return None
+    n = SW_HDR_LEN + struct.unpack_from("<H", body, 10)[0]
+    if n == SW_HDR_LEN or len(body) < n:
+        return None
+    return bytes(body[:n])
 
 # --- GF(2^8), primitive polynomial 0x11D (matches mabur::gf) -------------
 _EXP = [0] * 512
@@ -58,9 +85,59 @@ def repair_coeffs(key, n):
     return out
 
 
+@functools.lru_cache(maxsize=None)
+def _rs_skew():
+    """skew[j][i]: the subspace polynomial of span{1, 2, .., 2^(j-1)}, scaled
+    to be 1 at point 2^j, at point i (rs_fft.cpp)."""
+    out = []
+    for j in range(8):
+        def s(x):
+            p = 1
+            for u in range(1 << j):
+                p = gf_mul(p, x ^ u)
+            return p
+        n = gf_inv(s(1 << j))
+        out.append([gf_mul(s(i), n) for i in range(256)])
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def rs_weights(k, r):
+    """The r x k weights of a frame's Reed-Solomon code (rs_fft.h): repair j =
+    sum of weights[j][i] * source i. One butterfly layer at a time, where the
+    C++ encoder takes two: the same code written twice."""
+    m, t = 1, 0
+    while m < r:
+        m, t = m << 1, t + 1
+    if not (k >= 1 and 1 <= r <= 128 and k + m <= 256):
+        return None
+    skew = _rs_skew()
+    rows = [[0] * k for _ in range(r)]
+    for i in range(k):                       # the repairs of unit source i are column i
+        chunk, pos = divmod(i, m)
+        off = (chunk + 1) * m                # the chunk's first point
+        v = [0] * m
+        v[pos] = 1
+        for j in range(t):                   # back to coefficients
+            s = 1 << j
+            for b in range(0, m, 2 * s):
+                for x in range(b, b + s):
+                    v[x + s] ^= v[x]
+                    v[x] ^= gf_mul(skew[j][b ^ off], v[x + s])
+        for j in reversed(range(t)):         # values on points 0..m-1
+            s = 1 << j
+            for b in range(0, m, 2 * s):
+                for x in range(b, b + s):
+                    v[x] ^= gf_mul(skew[j][b], v[x + s])
+                    v[x + s] ^= v[x]
+        for q in range(r):
+            rows[q][i] = v[q]
+    return rows
+
+
 class SwEncoder:
-    def __init__(self, symbol_size=64, window=128, overhead=0.25, initial_seq=0):
-        self.ss, self.window, self.overhead = symbol_size, window, overhead
+    def __init__(self, symbol_size=64, window=128, overhead=0.25, initial_seq=0, sid=0):
+        self.ss, self.window, self.overhead, self.sid = symbol_size, window, overhead, sid
         self.ring = []          # last <=window sealed payloads
         self.cur = bytearray()
         self.next_seq = initial_seq
@@ -72,7 +149,7 @@ class SwEncoder:
         if not self.cur:
             return
         self.cur += bytes(self.ss - len(self.cur))
-        out.append(SW_HDR.pack(SW_MAGIC, 0, self.ss, self.next_seq, 0, 0) + bytes(self.cur))
+        out.append(pack(self.sid, 0, self.next_seq, 0, 0, self.cur))
         self.ring.append(bytes(self.cur))
         self.cur = bytearray()
         if len(self.ring) > self.window:
@@ -93,7 +170,7 @@ class SwEncoder:
         for c, sym in zip(repair_coeffs(key, wl), self.ring):
             _lincomb(acc, sym, c)
         self.tail_pending = False
-        return SW_HDR.pack(SW_MAGIC, FLAG_REPAIR, self.ss, ws, wl, key) + bytes(acc)
+        return pack(self.sid, FLAG_REPAIR, ws, wl, key, acc)
 
     def add_packet(self, pkt):
         out = []
@@ -179,12 +256,13 @@ class SwDecoder:
 
     def add_symbol(self, env):
         out = []
-        if len(env) != SW_HDR_LEN + self.ss:
+        if len(env) < SW_HDR_LEN:
             return out
-        magic, flags, ss, seq, wl, key = SW_HDR.unpack_from(env)
-        if magic != SW_MAGIC or ss != self.ss:
+        magic, _q, _e, _a, _sid, flags, ss, seq, wl, key = SW_HDR.unpack_from(env)
+        # A symbol may be cut short on the wire: the bytes left out are zero.
+        if magic != SW_MAGIC or not 0 < ss <= self.ss or len(env) != SW_HDR_LEN + ss:
             return out
-        payload = bytearray(env[SW_HDR_LEN:])
+        payload = bytearray(env[SW_HDR_LEN:]) + bytearray(self.ss - ss)
         if not (flags & FLAG_REPAIR):
             if seq in self.known:
                 return out
@@ -193,7 +271,14 @@ class SwDecoder:
             return out
         self.newest = max(self.newest, seq + wl - 1)
         coeffs = {}
-        for i, c in enumerate(repair_coeffs(key, wl)):
+        if flags & FLAG_FRAME:
+            w = rs_weights(wl, key & 0xFF)
+            if w is None or (key >> 8) & 0xFF >= len(w):
+                return out
+            cs = w[(key >> 8) & 0xFF]
+        else:
+            cs = repair_coeffs(key, wl)
+        for i, c in enumerate(cs):
             s = seq + i
             if s in self.known:
                 _lincomb(payload, self.known[s], c)

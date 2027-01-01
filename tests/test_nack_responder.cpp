@@ -1,4 +1,4 @@
-// NackResponder: a verified T_NACK -> ring lookups -> retx SBI bodies in
+// NackResponder: a verified T_NACK -> ring lookups -> re-send bodies in
 // push order, under the air-time token bucket.
 #include <algorithm>
 #include <cmath>
@@ -6,20 +6,28 @@
 #include <vector>
 #include "mtest.h"
 #include "air_rate.h"
+#include "mabur/uep_decoder.h"
+#include "mabur/sw_wire.h"
 #include "nack_responder.h"
 using namespace mabur;
 
 constexpr size_t kEnv = 32;
 
+// A stored source packet of kEnv bytes.
 static std::vector<uint8_t> env_of(uint32_t seq) {
-  std::vector<uint8_t> e(kEnv, 0xA5);
-  e[0] = static_cast<uint8_t>(seq);
+  sw::SwHeader h;
+  h.symbol_size = static_cast<uint16_t>(kEnv - sw::kSwHeaderLen);
+  h.seq = seq;
+  std::vector<uint8_t> e;
+  sw::pack_header(e, h);
+  e.resize(kEnv, 0xA5);
   return e;
 }
 
 struct Rig {
-  RetxRing ring{64, kEnv};
-  NackResponder r{kEnv, 1};
+  RetxRing ring;
+  NackResponder r;
+  explicit Rig(size_t env_len = kEnv) : ring{64, env_len}, r{env_len} {}
   AirClockCfg air;
   NackDroneCfg cfg;
   std::vector<std::vector<uint8_t>> out;
@@ -45,9 +53,11 @@ struct Rig {
   }
 };
 
+// The body is that stored packet, marked as a re-send and still whole.
 static bool carries(const std::vector<uint8_t>& body, uint32_t seq) {
-  const auto e = env_of(seq);
-  return std::search(body.begin(), body.end(), e.begin(), e.end()) != body.end();
+  sw::SwHeader h;
+  return body.size() == kEnv && sw::verify(body.data(), body.size(), &h) && h.retx &&
+         h.seq == seq && body.back() == 0xA5;
 }
 
 TEST(miss_counts_absent_seq) {
@@ -109,6 +119,35 @@ TEST(op_sets_bucket_depth) {
   const auto t = r.ask(100, 40, 0, &op);
   CHECK(t.syms == static_cast<uint64_t>(std::floor(depth)));
   CHECK(t.refused == 40 - t.syms);
+}
+
+TEST(retransmits_decode) {
+  {
+    const auto layers = video_layers(0.5);
+    Rig r(sw::kSwHeaderLen + static_cast<size_t>(kVideoSymbolSize));
+    UepEncoder enc(layers);
+    std::vector<uint32_t> seqs;
+    enc.set_source_tap([&](uint8_t, uint32_t seq, const uint8_t* env, size_t len) {
+      seqs.push_back(seq);
+      r.ring.put(seq, env, len);
+    });
+    // One frame of exactly 8 symbols.
+    const int usable = kVideoSymbolSize - 2 - static_cast<int>(Fragmenter::kHdrLen);
+    const std::vector<uint8_t> frame(static_cast<size_t>(8 * usable), 0x5A);
+    enc.add_frame(0, frame.data(), frame.size(), 1);
+    REQUIRE(seqs.size() == 8);
+
+    CHECK(r.ask(seqs.front(), 8).syms == 8);
+    CHECK(r.out.size() == 8);
+    UepDecoder dec(layers);
+    std::vector<DecodedFrag> got;
+    for (const auto& body : r.queue()) {
+      CHECK(body.size() == 1405);
+      for (auto& f : dec.add_body(body.data(), body.size(), 1)) got.push_back(std::move(f));
+    }
+    REQUIRE(got.size() == 8);
+    for (const auto& f : got) CHECK(f.retx);
+  }
 }
 
 MTEST_MAIN

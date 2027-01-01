@@ -20,16 +20,16 @@ struct DecodedFrag {
                               // this fragment (repair-recovered fragments
                               // carry the COMPLETING body's stamp — a
                               // deliberate approximation). 0 = unknown (tests).
-  uint16_t q_ms = 0;          // SBI q_ms of that body (0 = unknown)
-  uint16_t enc_us = 0;        // SBI enc_us of that body (0 = unknown)
-  uint16_t air_ms = 0;        // SBI air_ms of that body (0 = unknown)
+  uint16_t q_ms = 0;          // q_ms of that body (0 = unknown)
+  uint16_t enc_us = 0;        // enc_us of that body (0 = unknown)
+  uint16_t air_ms = 0;        // air_ms of that body (0 = unknown)
   uint32_t sw_seq = 0;        // wire seq of the symbol this fragment came from
-  bool retx = false;          // set from SbiUnpackResult::retx: the carrying
-                              // body was a NACK retransmit (kSbiRetxMark)
+  bool retx = false;          // the carrying packet was a NACK re-send
+                              // (sw::kRetxMark)
 };
 
-// Receiver mirror of UepEncoder: route a body by its SBI stream_id to that
-// layer's sbi_unpack -> SwDecoder chain and emit the fragments that come out.
+// Receiver mirror of UepEncoder: route a body by its stream id to that
+// layer's SwDecoder and emit the fragments that come out.
 // Multi-card merge needs no dedup step: duplicate bodies/symbols (the same air
 // frame heard by several cards) are idempotent end-to-end via seq identity and
 // SwDecoder's GE-redundancy dedup. Callers pass now_ms (monotonic).
@@ -60,12 +60,9 @@ class UepDecoder {
   // abandoned_stale > 0 on the bench is expected, not a bug.
   void mark_transition(int sid, uint8_t new_mcs, uint64_t now_ms);
 
-  // body_crc_ok: the 802.11 FCS verdict for this body. Corrupt bodies are
-  // still decoded (per-sub-block CRC salvage is the whole point), but the
-  // SBI header's q_ms/enc_us bytes sit OUTSIDE those CRCs, so from a
-  // corrupt body they are untrustworthy and degrade to 0 = unknown — the
-  // latency accounting's snap-down anchor consumes them and one corrupt
-  // duration must never drag its floor.
+  // body_crc_ok: the 802.11 FCS verdict for this body. A packet has no
+  // checksum of its own, so a body the radio flagged is counted
+  // (bodies_corrupt) and not decoded.
   std::vector<DecodedFrag> add_body(const uint8_t* body, size_t len,
                                     uint64_t now_ms,
                                     uint8_t rx_mcs = kMcsUnknown,
@@ -112,16 +109,9 @@ class UepDecoder {
     // ArrivalTracker: arrival-time pre-FEC accounting.
     uint64_t arr_expected = 0, arr_arrived = 0, arr_expected_stale = 0,
              arr_arrived_stale = 0, arr_late = 0;
-    // FCS-corrupt bodies the radio still delivered (rx.keep_corrupted)
-    // and the sub-blocks of those bodies whose own CRC16 passed
-    // and were fed to the decoder -- what salvage actually recovered.
-    // subblocks_failed above counts the misses from any body.
-    uint64_t bodies_corrupt = 0, subblocks_salvaged = 0;
-    // Of those salvaged sub-blocks, the seqs no clean copy ever delivered
-    // inside the arrival guard: the measured value of salvage.
-    // subblocks_salvaged is its upper bound -- the other card's clean copy
-    // shadows most of it (docs/findings/2026-09-09-sbi-salvage-flights.md).
-    uint64_t arr_salvage_only = 0;
+    // Bodies the radio delivered with a failed frame check: counted, never
+    // decoded. subblocks_failed above counts clean bodies that do not parse.
+    uint64_t bodies_corrupt = 0;
     // Symbols first made known by a NACK retransmit body (fec-nack,
     // SwDecoder::syms_retx): neither delivered nor recovered.
     uint64_t syms_retx = 0;
@@ -142,12 +132,10 @@ class UepDecoder {
  private:
   struct Layer {
     Layer(const UepLayerCfg& cfg, uint32_t seq_horizon, uint32_t arrival_guard)
-        : env_size(static_cast<int>(sw::kSwHeaderLen) + cfg.fec.symbol_size),
-          sw(cfg.fec, seq_horizon, arrival_guard) {}
-    int env_size;
+        : sw(cfg.fec, seq_horizon, arrival_guard) {}
     SwDecoder sw;
     uint64_t bodies = 0, subblocks_failed = 0;
-    uint64_t bodies_corrupt = 0, subblocks_salvaged = 0;
+    uint64_t bodies_corrupt = 0;
     // --- transition-attribution boundary ---
     // These drive the kPre/kPost hint handed to SwDecoder::add_symbol (which is
     // what splits syms_abandoned into stale/current) and the shipped close_ms

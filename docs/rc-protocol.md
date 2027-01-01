@@ -12,14 +12,14 @@ the code is right and this page is the bug.
 
 ## Two kinds of traffic
 
-| | Control (RC) frames | Data (SBI) bodies |
+| | Control (RC) frames | Data packets |
 |---|---|---|
 | What | discovery, the session, link feedback, telemetry, NACK, MAVLink | video (H.265, two SVC layers), the probe stream, MSP OSD |
 | Direction | both | drone → GS only |
 | 802.11 header | 24 B probe request, frame control `0x40 0x00` | 26 B QoS-Data, frame control `0x88 0x00`, No-Ack, TID 0 |
-| Body magic | u16 `0x5243` ("RC") | u16 `0xF5B0` (SBI) |
+| Body magic | u16 `0x5243` ("RC") | u16 `0xF5C1` |
 | PHY | HT MCS0, 20 MHz, on the primary of the channel | the ladder rung's MCS and width (`docs/link-adaptation.md`, `docs/bw40.md`) |
-| Integrity | one CRC16-CCITT over the frame | a CRC16 per sub-block, then FEC (`docs/airtime-model.md`) |
+| Integrity | one CRC16-CCITT over the frame | the radio's own frame check (FCS), then FEC (`docs/airtime-model.md`) |
 | Auth | SipHash-2-4 tag on most types (below) | none |
 
 Both headers use broadcast addr1 `ff:ff:ff:ff:ff:ff` and addr2 = addr3 =
@@ -27,7 +27,7 @@ Both headers use broadcast addr1 `ff:ff:ff:ff:ff:ff` and addr2 = addr3 =
 source address as foreign, takes the body at byte 24 for `0x40` and at
 byte 26 for `0x88`, and ignores the trailing 4-byte 802.11 FCS. All
 multi-byte fields are little-endian, so the RC magic is `43 52` on the air
-and the SBI magic is `b0 f5`.
+and the data magic is `c1 f5`.
 
 Code: the control header is built in `drone/src/control_frame.h` (drone) and
 [`gs/src/dot11.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/dot11.cpp)
@@ -47,7 +47,7 @@ u16 magic 0x5243 | u8 version (the sender's RC_VERSION) | u8 type | ... | u16 cr
 | 1 | RCF | GS → drone | 27 | session | no | every `link.feedback_ms` (code 100, bundle 50) in SESSION | `docs/link-adaptation.md`, `docs/tx-rx-timing.md` |
 | 2 | DISC | GS → drone | 20 | key | **yes** | 20 ms while searching; 1 s keep-alive otherwise | `docs/link-pairing.md` |
 | 3 | DISC_ACK | drone → GS | 26 | key | **yes** | one per DISC heard | `docs/link-pairing.md` |
-| 4 | Telem | drone → GS | 59 | no | no | 1 Hz, plus one on session promote | below |
+| 4 | Telem | drone → GS | 60 | no | no | 1 Hz, plus one on session promote | below |
 | 5, 6 | — | | | | | deleted (old calibration frames), never reused | |
 | 7 | NACK | GS → drone | 21 + 8·n | session | no | on demand, at most one per poll | `docs/fec-nack.md` |
 | 8 | `T_MAV` | GS → drone | 20 + len | session | **envelope** | on demand | `docs/mavlink.md` |
@@ -58,7 +58,7 @@ Sizes are the RC body: prefix through CRC, without the 802.11 header or FCS.
 ### Version gating
 
 - `rc::frame_type()` returns a frame's type only when its version byte is
-  our `RC_VERSION` (20), else -1. Every **non-frozen** type is read through
+  our `RC_VERSION` (21), else -1. Every **non-frozen** type is read through
   it, so an RCF, NACK or Telem from another version is dropped.
 - `rc::frozen_type()` returns the type of DISC, DISC_ACK, `T_MAV` and
   `T_MAV_UP` at **any** version byte. Their parsers never read the version.
@@ -127,7 +127,7 @@ Offsets in bytes. `tag` is 8 bytes; `crc` is u16.
 17 tag | 25 crc
 ```
 
-**Telem**, 59 B (untagged)
+**Telem**, 60 B (untagged)
 ```
 0 magic | 2 ver | 3 type=4 | 4 u8 flags | 5 u16 tlm_seq | 7 u8 state |
 8 u16 rcf_age_ms | 10 u16 rcf_seq_echo | 12 u64 pts_at_build | 20 u32 rcf_rx |
@@ -135,7 +135,7 @@ Offsets in bytes. `tag` is 8 bytes; `crc` is u16.
 34 u8 up_rssi[2] | 36 i8 up_snr[2] | 38 i8 soc_temp_c | 39 u16 cpu_busy_x100 |
 41 u16 rx_own | 43 u16 rx_foreign | 45 u16 rx_crcfail | 47 u8 rec_status |
 48 u16 nack_rx | 50 u16 retx_syms | 52 u16 retx_refused | 54 u16 chip_caps |
-56 u8 width | 57 crc
+56 u8 width | 57 u8 igi_floor | 58 crc
 ```
 
 - `state` is the drone's `RcAgent::State`: 0 BOOT, 1 RENDEZVOUS, 2 LINKED,
@@ -152,6 +152,10 @@ Offsets in bytes. `tag` is 8 bytes; `crc` is u16.
   - bit7: low-power (disarmed) mode.
 - `up_rssi` is raw: dBm = v − 110. `soc_temp_c` −128 and `cpu_busy_x100`
   65535 mean unavailable.
+- `igi_floor` is the 40 MHz IGI floor the drone's radio holds now, the raw
+  register value: the image's start (0x22 on the 8812EU, 0x26 on the
+  8812CU) or the level the IGI floor watchdog raised it to, up to 0x35.
+  A higher floor makes the drone hear a weak uplink less well.
 
 **NACK**, 21 + 8·n B
 ```
@@ -187,58 +191,78 @@ repeat is idempotent.
 | `idr_epoch` | a GS-requested IDR: one paced IDR per change |
 | `snr_off` | phase-lock steering in milli-fps, clamped to ±500 (`docs/phase-lock.md`) |
 
-## SBI bodies (drone → GS data)
+## Data packets (drone → GS)
 
-Video, the probe stream and the MSP OSD share one body format: a 13-byte
-SBI header, then sub-blocks, each with its own CRC so that a damaged body
-still yields its good blocks.
+Video, the probe stream and the MSP OSD share one packet: a 21-byte header,
+then one FEC symbol of `symbol_size` bytes.
 
 ```
-SBI header, 13 B:
-0 u16 magic 0xF5B0 | 2 u8 ver=2 | 3 u8 stream_id | 4 u16 block_payload |
-6 u8 n_blocks | 7 u16 q_ms | 9 u16 enc_us | 11 u16 air_ms
-
-then n_blocks × { u16 crc16(payload) | payload (block_payload bytes) }
+0 u16 magic 0xF5C1 | 2 u16 q_ms | 4 u16 enc_us | 6 u16 air_ms |
+8 u8 stream id | 9 u8 flags | 10 u16 symbol_size | 12 u32 seq |
+16 u8 window_len | 17 u32 repair_key | 21 symbol (symbol_size bytes)
 ```
 
-`stream_id`, low 7 bits:
+- **Integrity.** The packet carries no checksum. The radio's frame check is
+  the only one, so a receiver must not parse a packet its radio flagged as
+  damaged. `symbol_size` ends the packet: a radio may hand it over with
+  bytes after it.
+- **Durations.** `q_ms` (queue wait), `enc_us` (encoder latency) and
+  `air_ms` (air backlog when the frame arrived) are stamped at send time. 0
+  means unknown.
+- **Stream id**, low 7 bits:
 
 | Value | Stream |
 |---|---|
 | 0 | video base layer |
 | 1 | video enhancement layer |
-| 2–3 | reserved for video |
 | 4 | MSP DisplayPort OSD |
 | 5 | probe stream |
 
-Bit 7 marks a body re-sent for a NACK. The header sits outside the FEC, so
-the drone stamps `q_ms` (queue wait), `enc_us` (encoder latency) and
-`air_ms` (air backlog) at send time.
+Bit 7 (`kRetxMark`) marks a packet re-sent for a NACK.
 
-For video and MSP, each block payload is one sliding-window FEC envelope:
+- **Flags.** bit0 `kFlagRepair`: the symbol is a repair, not a source. bit1
+  `kFlagFrame`: the packet describes its frame. A packet with any other bit
+  set is refused.
 
-```
-SW header, 14 B: u16 magic 0xF541 | u8 flags (bit0 repair) | u16 symbol_size |
-u32 seq (a source's own seq, or a repair's window start) | u8 window_len | u32 repair_key
-then symbol_size bytes of symbol
-```
+`seq` is a source's own number, counted per stream, or the number of the
+first source a repair covers. The last two fields depend on `kFlagFrame`:
 
-- A source symbol carries one fragment: a 6-byte FRAG header (`u16 seq |
-  u16 idx | u16 count`), then a chunk of the frame unit.
-- The frame unit is an 8-byte `FrameHdr` (`u16 frame_id | u8 flags | u8
-  slice_rows | u32 pts_us`) followed by the Annex-B access unit.
-- A repair symbol is a GF(256) combination of the window. Its coefficients
-  come from `repair_key` by a frozen rule (`common/include/mabur/sw_wire.h`).
+| | `window_len` | `repair_key` |
+|---|---|---|
+| with `kFlagFrame` | `n`, the frame's source count, on sources and repairs alike | bits 16-31 the frame number, bits 8-15 this packet's index among the frame's sources (or among its repairs), bits 0-7 `r`, the frame's repair count |
+| without, a source | 0 | 0 |
+| without, a repair | how many sources it covers | the seed of its coefficients |
 
-The shipped geometry is 4 blocks of 332-byte symbols: 13 + 4 × (2 + 14 +
-332) = 1405 B per body.
+**Video** sets `kFlagFrame`, unless the layer's overhead is 0. The drone
+(`common/include/mabur/uep_encoder.h`) sends a frame like this:
 
-Probe bodies are SBI bodies, but each block holds a 9-byte probe header
-plus deterministic fill instead of an FEC envelope
+1. The frame unit is an 8-byte `FrameHdr` (`u16 frame_id | u8 flags | u8
+   slice_rows | u32 pts_us`) followed by the Annex-B access unit.
+2. It is cut into the fewest packets that hold it, all of one size. The
+   largest symbol is 1384 B (`kVideoSymbolSize`), a 1405 B packet.
+3. A frame of more than 128 packets goes out in parts of at most 128. On the
+   wire each part is a frame of its own, with its own frame number and
+   repairs.
+4. The `n` sources leave in order, then the `r` repairs. One frame number
+   counts across both layers, so numbers and indexes give the exact send
+   order.
+
+A source symbol is a `u16` length, a 6-byte FRAG header (`u16 seq | u16 idx |
+u16 count`) and a chunk of the frame unit, padded with zeros to `symbol_size`.
+A video repair covers its own frame only. The repairs are a Reed-Solomon code
+over GF(256): any `n` of the `n + r` packets rebuild the frame. `n`, `r` and
+the repair's index select its weights (`common/include/mabur/rs_fft.h`).
+
+**MSP OSD** packets use a sliding window: a repair is a GF(256) combination of
+the last `window_len` sources, its coefficients drawn from `repair_key` by a
+frozen rule (`common/include/mabur/sw_wire.h`).
+
+**Probe** packets carry the same header with no flag set, then a 9-byte probe
+header and a fill computed from its `seq`
 (`common/include/mabur/probe_wire.h`).
 
-Detail: FEC and frame windows in `docs/airtime-model.md`; slices in
-`docs/slices.md`; NACK and retransmit in `docs/fec-nack.md`.
+Detail: FEC overhead and packet sizes in `docs/airtime-model.md`; slices in
+`docs/slices.md`; NACK and re-sends in `docs/fec-nack.md`.
 
 ## The session
 
@@ -259,7 +283,7 @@ GS (BEACONING)                                   drone (RENDEZVOUS / FAILSAFE)
   other version → VERSION_MISMATCH (stop here)
   RCF every feedback_ms, session-tagged        ──►  first verified RCF promotes the pair
                                                     → LINKED, on the channel it already holds
-                                              ◄──  video (SBI), Telem 1 Hz, T_MAV_UP
+                                              ◄──  video, Telem 1 Hz, T_MAV_UP
   keep-alive DISC every 1 s (same vrx_nonce)   ──►  same vtx_nonce back
 ```
 
@@ -336,10 +360,14 @@ The GS treats caps as unknown until the first Telem of a session
 
 ## Versions: who can talk to whom
 
-`RC_VERSION` (`common/include/mabur/rc_proto.h`, currently 20) is the wire
+`RC_VERSION` (`common/include/mabur/rc_proto.h`, currently 21) is the wire
 version. It is not the release version (`v0.MINOR.PATCH`,
 `docs/releases.md`). Any `RC_VERSION` bump or `CAP_*` change is a minor
 release.
+
+Version 21 replaced the data packet: one header and one FEC symbol per
+packet, with no checksum of its own ("Data packets" above). It also added
+`igi_floor` to Telem.
 
 | Drone \ GS | Same `RC_VERSION` | Different, both ≥ 19 | One side < 19 |
 |---|---|---|---|
@@ -379,7 +407,7 @@ else may change in any release.
 | Piece | mabur | mabur-ground |
 |---|---|---|
 | RC frames, tag, version gates | `common/include/mabur/rc_proto.h`, `common/src/rc_proto.cpp`, `siphash.*`, `link_key.*` | — |
-| SBI / FEC / fragments / frame header / probe | `common/include/mabur/sbi.h`, `sw_wire.h`, `frag.h`, `frame_wire.h`, `probe_wire.h`, `uep_encoder.h`, `uep_decoder.h` | — |
+| Data packet / FEC / fragments / frame header / probe | `common/include/mabur/sw_wire.h`, `rs_fft.h`, `frag.h`, `frame_wire.h`, `probe_wire.h`, `uep_encoder.h`, `uep_decoder.h` | — |
 | MAVLink | `common/include/mabur/mav.h`, `third_party/mavlink/` | `gs/src/mav_tunnel.*` |
 | Drone side | `drone/src/rc_agent.*` (session, RCF apply), `drone/src/maburd/rx_path.cpp` (RX callback), `agent_thread.cpp` (Telem), `real_actuator.cpp` (control TX), `drone/src/radio_tx.cpp` (data TX) | — |
 | GS side | — | `gs/src/rendezvous.*`, `vrx_controller.*`, `aggregator.cpp`, `dot11.cpp`, `channel_core.*` |

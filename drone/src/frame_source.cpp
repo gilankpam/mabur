@@ -87,8 +87,7 @@ bool FrameSource::producer_restarted() const {
          static_cast<uint64_t>(st.st_ino) != attached_ino_;
 }
 
-int FrameSource::read(uint8_t* buf, size_t buf_size, int timeout_ms,
-                       VencFrameMeta* meta) {
+int FrameSource::peek(uint8_t** frame, int timeout_ms, VencFrameMeta* meta) {
   if (!ring_) {
     // When timeout_ms <= 0, return immediately (instant poll, no sleep).
     if (timeout_ms <= 0) {
@@ -132,19 +131,19 @@ int FrameSource::read(uint8_t* buf, size_t buf_size, int timeout_ms,
   // but our documented contract is "0 = instant poll". Use the
   // non-blocking venc_frame_ring_read to implement the poll semantics.
   if (timeout_ms <= 0) {
-    rc = venc_frame_ring_read(ring_, buf, static_cast<uint32_t>(buf_size),
-                               &out_len);
+    rc = venc_frame_ring_peek(ring_, frame, &out_len);
   } else {
-    rc = venc_frame_ring_read_wait(ring_, buf, static_cast<uint32_t>(buf_size),
-                                    &out_len, timeout_ms);
+    rc = venc_frame_ring_peek_wait(ring_, frame, &out_len, timeout_ms);
   }
 
   if (rc == 0) {
-    if (out_len < VENC_FRAME_META_SIZE) {
+    // A frame with no payload is not handed out: its slot goes straight back.
+    if (out_len <= VENC_FRAME_META_SIZE) {
+      venc_frame_ring_release(ring_);
       return 0;
     }
     if (meta) {
-      std::memcpy(meta, buf, VENC_FRAME_META_SIZE);
+      std::memcpy(meta, *frame, VENC_FRAME_META_SIZE);
     }
     return static_cast<int>(out_len - VENC_FRAME_META_SIZE);
   }
@@ -162,6 +161,20 @@ int FrameSource::read(uint8_t* buf, size_t buf_size, int timeout_ms,
     last_attach_attempt_ms_ = -1;
   }
   return 0;
+}
+
+void FrameSource::release() { venc_frame_ring_release(ring_); }
+
+int FrameSource::read(uint8_t* buf, size_t buf_size, int timeout_ms,
+                       VencFrameMeta* meta) {
+  uint8_t* frame = nullptr;
+  const int n = peek(&frame, timeout_ms, meta);
+  if (n <= 0) return 0;
+  const size_t len = VENC_FRAME_META_SIZE + static_cast<size_t>(n);
+  const bool fits = len <= buf_size;
+  if (fits) std::memcpy(buf, frame, len);
+  release();
+  return fits ? n : 0;
 }
 
 bool FrameSource::attached() const { return ring_ != nullptr; }

@@ -1,8 +1,10 @@
 #include "mabur/sw_decoder.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include "mabur/gf256.h"
+#include "mabur/rs_fft.h"
 #include "mabur/sw_wire.h"
 
 namespace mabur {
@@ -58,11 +60,11 @@ void SwDecoder::mark_transition() {
 // admit/drop checks must use. base_ only catches up to newest_v_ - horizon_
 // after the first `horizon` symbols; for that opening window base_ sits AT
 // the first source seen, so any earlier-or-reordered source (leading loss in
-// a join burst, or merely a lower seq that arrived after a higher one at
-// bpb=1 where each symbol is its own air frame) tested `< base_` and was
+// a join burst, or merely a lower seq that arrived after a higher one where
+// each symbol is its own air frame) tested `< base_` and was
 // dropped stale — never delivered, recovered, nor abandoned. Whole RTP
 // packets vanished with every loss counter frozen (seen on hardware as
-// bpb=1 big-symbol video corruption). Using the horizon floor admits them
+// video corruption). Using the horizon floor admits them
 // during the join window and is identical to base_ in steady state.
 uint64_t SwDecoder::live_floor() const { return newest_v_ - horizon_; }
 
@@ -241,19 +243,27 @@ void SwDecoder::ingest(uint64_t v, std::vector<uint8_t> sym, Origin origin,
 
 std::vector<std::vector<uint8_t>> SwDecoder::add_symbol(const uint8_t* env, size_t len,
                                                         uint64_t now_ms, SwBoundary b,
-                                                        bool clean, bool retx) {
+                                                        bool retx) {
   last_out_seqs_.clear();
   std::vector<std::vector<uint8_t>> out;
   sw::SwHeader h;
   if (!sw::parse_header(env, len, &h)) return out;
-  if (h.symbol_size != cfg_.symbol_size ||
-      len != sw::kSwHeaderLen + static_cast<size_t>(cfg_.symbol_size)) {
+  // A symbol may arrive cut short (a frame sent as equal packets): the bytes
+  // it leaves out are zero, in its sources and so in their repairs.
+  if (h.symbol_size == 0 || h.symbol_size > cfg_.symbol_size ||
+      len != sw::kSwHeaderLen + static_cast<size_t>(h.symbol_size)) {
     ++symbols_dropped_bad_cfg_;
     return out;
   }
   ++symbols_in_;
-  const uint8_t* payload = env + sw::kSwHeaderLen;
   const size_t ss = static_cast<size_t>(cfg_.symbol_size);
+  std::vector<uint8_t> padded;
+  const uint8_t* payload = env + sw::kSwHeaderLen;
+  if (h.symbol_size < ss) {
+    padded.assign(ss, 0);
+    std::memcpy(padded.data(), payload, h.symbol_size);
+    payload = padded.data();
+  }
 
   if (!h.repair) {
     if (!have_seq_) {
@@ -282,7 +292,7 @@ std::vector<std::vector<uint8_t>> SwDecoder::add_symbol(const uint8_t* env, size
     // line counts late. A retransmit never touches the tracker (option A):
     // it is the drone answering a NACK, not the channel delivering.
     if (!retx) {
-      arr_.on_source(v, arr_stale_end(), clean);
+      arr_.on_source(v, arr_stale_end());
       arr_.advance(v, arr_stale_end());
     }
     if (v < live_floor() || known_.count(v)) {
@@ -365,7 +375,19 @@ std::vector<std::vector<uint8_t>> SwDecoder::add_symbol(const uint8_t* env, size
   r.payload.assign(payload, payload + ss);
   r.first_seen_ms = now_ms;
   uint8_t coeffs[sw::kMaxWindow];
-  sw::repair_coeffs(h.repair_key, wl, coeffs);
+  if (h.frame) {
+    // A frame's repair: the weights of its Reed-Solomon code, named by the
+    // frame's source count and the key's repair count and index.
+    const uint8_t* row = rs::coeff_row(wl, static_cast<int>(h.repair_key & 0xFF),
+                                       static_cast<int>((h.repair_key >> 8) & 0xFF));
+    if (!row) {
+      ++symbols_dropped_stale_;
+      return out;
+    }
+    std::memcpy(coeffs, row, static_cast<size_t>(wl));
+  } else {
+    sw::repair_coeffs(h.repair_key, wl, coeffs);
+  }
   for (int i = 0; i < wl; ++i) {
     const uint64_t s = ws + static_cast<uint64_t>(i);
     const auto kit = known_.find(s);

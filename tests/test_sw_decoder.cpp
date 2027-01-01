@@ -600,8 +600,7 @@ TEST(retx_cascade_solve_inherits_retx_class) {
     if (i == keep) {
       REQUIRE(d.source_state(4) == SwDecoder::SourceState::kUnknown);
       REQUIRE(d.source_state(5) == SwDecoder::SourceState::kUnknown);
-      auto out = d.add_symbol(envs[src4].data(), envs[src4].size(), 1005, SwBoundary::kNone,
-                              true, /*retx=*/true);
+      auto out = d.add_symbol(envs[src4].data(), envs[src4].size(), 1005, SwBoundary::kNone, /*retx=*/true);
       CHECK(out.size() == 2);
       CHECK(d.source_state(4) == SwDecoder::SourceState::kRetx);
       CHECK(d.source_state(5) == SwDecoder::SourceState::kRetx);
@@ -618,12 +617,12 @@ TEST(retx_cascade_solve_inherits_retx_class) {
 // One wide frame must not set the window GapTimeoutPolicy sees for the rest
 // of the session; the high-water mark, which the loss episodes use, keeps it.
 TEST(recent_repair_window_forgets_a_wide_frame) {
-  SwConfig cfg{64, 16, 0.5};
+  SwConfig cfg{64, 128, 0.5};
   SwEncoder e(cfg);
   SwDecoder d(cfg);
   int pkt = 0;
-  auto send = [&](int n, int window, uint64_t now) {
-    e.begin_frame(static_cast<size_t>(n), static_cast<size_t>(n), window);
+  auto send = [&](int n, uint64_t now) {
+    e.begin_frame(static_cast<size_t>(n), static_cast<size_t>(n));
     std::vector<std::vector<uint8_t>> envs;
     for (int i = 0; i < n; ++i) {
       auto p = pat(62, pkt++);
@@ -633,44 +632,22 @@ TEST(recent_repair_window_forgets_a_wide_frame) {
     for (auto& env : envs) d.add_symbol(env.data(), env.size(), now);
   };
   CHECK(d.repair_window_recent() == 0);
-  send(100, 128, 1000);
+  send(100, 1000);
   CHECK(d.repair_window_recent() == 100);
-  send(10, 16, 999);                       // a stamp from behind wipes nothing
+  send(10, 999);                           // a stamp from behind wipes nothing
   CHECK(d.repair_window_recent() == 100);
-  send(10, 16, 1500);
+  send(10, 1500);
   CHECK(d.repair_window_recent() == 100);  // same epoch
-  send(10, 16, 2100);
+  send(10, 2100);
   CHECK(d.repair_window_recent() == 100);  // the last epoch still counts
-  send(10, 16, 3200);
-  CHECK(d.repair_window_recent() == 16);
+  send(10, 3200);
+  CHECK(d.repair_window_recent() == 10);
   CHECK(d.repair_window() == 100);
-  send(10, 16, 20000);
-  CHECK(d.repair_window_recent() == 16);   // long silence: stale epoch dropped
+  send(10, 20000);
+  CHECK(d.repair_window_recent() == 10);   // long silence: stale epoch dropped
 }
 
 MTEST_MAIN
-
-TEST(arrival_salvage_only_from_corrupt_body_copies) {
-  // add_symbol's `clean` flag is the body's FCS verdict (UepDecoder passes
-  // body_crc_ok). Seqs 10..12 arrive only as salvaged sub-blocks; seq 20
-  // arrives salvaged first and clean from the other card afterwards, so it
-  // is NOT salvage-only. Decode accounting is unchanged either way.
-  SwConfig cfg{64, 4, 0.0};
-  auto envs = encode_stream(cfg, 100, nullptr);
-  SwDecoder d(cfg, 512);
-  for (size_t i = 0; i < envs.size(); ++i) {
-    const bool corrupt = (i >= 10 && i <= 12) || i == 20;
-    d.add_symbol(envs[i].data(), envs[i].size(), 1000, SwBoundary::kNone,
-                 /*clean=*/!corrupt);
-    if (i == 20)
-      d.add_symbol(envs[i].data(), envs[i].size(), 1000, SwBoundary::kNone,
-                   /*clean=*/true);
-  }
-  CHECK(d.arr_expected() == 68);
-  CHECK(d.arr_arrived() == 68);
-  CHECK(d.arr_salvage_only() == 3);
-  CHECK(d.syms_abandoned() == 0);
-}
 
 // ---- loss episodes (fec.log gauge) ----
 // 62-byte packets at symbol_size 64: pkt index == seq. The window is 8, the
@@ -888,7 +865,7 @@ TEST(retx_symbol_fills_hole_without_touching_arrival) {
     if (i != 3) d.add_symbol(envs[i].data(), envs[i].size(), 1000);
   const uint64_t exp_before = d.arr_expected(), arr_before = d.arr_arrived();
   CHECK(d.source_state(503) == SwDecoder::SourceState::kUnknown);
-  auto out = d.add_symbol(envs[3].data(), envs[3].size(), 1010, SwBoundary::kNone, true, /*retx=*/true);
+  auto out = d.add_symbol(envs[3].data(), envs[3].size(), 1010, SwBoundary::kNone, /*retx=*/true);
   CHECK(out.size() == 1);
   CHECK(d.last_out_seqs().size() == 1 && d.last_out_seqs()[0] == 503);
   CHECK(d.source_state(503) == SwDecoder::SourceState::kRetx);
@@ -908,7 +885,7 @@ TEST(retx_duplicate_of_known_symbol_counts_nothing) {
   SwDecoder d(cfg);
   for (auto& e : envs) d.add_symbol(e.data(), e.size(), 1000);
   const uint64_t del = d.syms_delivered(), exp = d.arr_expected(), arr = d.arr_arrived();
-  auto out = d.add_symbol(envs[1].data(), envs[1].size(), 1001, SwBoundary::kNone, true, true);
+  auto out = d.add_symbol(envs[1].data(), envs[1].size(), 1001, SwBoundary::kNone, /*retx=*/true);
   CHECK(out.empty());
   CHECK(d.syms_delivered() == del && d.syms_retx() == 0);
   CHECK(d.arr_expected() == exp && d.arr_arrived() == arr);
@@ -922,7 +899,7 @@ TEST(retx_filled_seq_books_retx_in_episode_not_abandoned) {
   SwDecoder d(cfg, horizon);
   for (size_t i = 0; i < 12; ++i)
     if (i != 5) d.add_symbol(envs[i].data(), envs[i].size(), 1000);
-  d.add_symbol(envs[5].data(), envs[5].size(), 1005, SwBoundary::kNone, true, true);
+  d.add_symbol(envs[5].data(), envs[5].size(), 1005, SwBoundary::kNone, /*retx=*/true);
   for (size_t i = 12; i < envs.size(); ++i) d.add_symbol(envs[i].data(), envs[i].size(), 1100);
   CHECK(d.syms_abandoned() == 0);
   auto eps = d.take_episodes();
@@ -941,9 +918,9 @@ TEST(retx_inside_arrival_guard_is_not_heard) {
   SwDecoder d(cfg, 0, 4);
   for (size_t i = 0; i < 6; ++i)
     if (i != 3) d.add_symbol(envs[i].data(), envs[i].size(), 1000);
-  d.add_symbol(envs[3].data(), envs[3].size(), 1005, SwBoundary::kNone, true, true);
+  d.add_symbol(envs[3].data(), envs[3].size(), 1005, SwBoundary::kNone, /*retx=*/true);
   // A second retx of the same seq: known already, changes nothing.
-  CHECK(d.add_symbol(envs[3].data(), envs[3].size(), 1006, SwBoundary::kNone, true, true).empty());
+  CHECK(d.add_symbol(envs[3].data(), envs[3].size(), 1006, SwBoundary::kNone, /*retx=*/true).empty());
   for (size_t i = 6; i < envs.size(); ++i) d.add_symbol(envs[i].data(), envs[i].size(), 1010);
   CHECK(d.arr_expected() >= 10);
   CHECK(d.arr_expected() - d.arr_arrived() == 1);  // 803 booked not-arrived
@@ -970,7 +947,7 @@ TEST(retx_copy_of_recovered_symbol_counts_nothing) {
   REQUIRE(d.syms_recovered() == 1);
   REQUIRE(d.source_state(2) == SwDecoder::SourceState::kRecovered);
   const uint64_t exp = d.arr_expected(), arr = d.arr_arrived();
-  auto out = d.add_symbol(envs[hole].data(), envs[hole].size(), 1001, SwBoundary::kNone, true, true);
+  auto out = d.add_symbol(envs[hole].data(), envs[hole].size(), 1001, SwBoundary::kNone, /*retx=*/true);
   CHECK(out.empty() && d.last_out_seqs().empty());
   CHECK(d.syms_recovered_arrived() == 0 && d.syms_retx() == 0);
   CHECK(d.source_state(2) == SwDecoder::SourceState::kRecovered);
@@ -991,7 +968,7 @@ TEST(retx_is_boundary_neutral) {
     if (i != 3) d.add_symbol(envs[i].data(), envs[i].size(), 1000);
   d.mark_transition();  // wm = 905
   REQUIRE(d.boundary_open());
-  d.add_symbol(envs[3].data(), envs[3].size(), 1005, SwBoundary::kPost, true, /*retx=*/true);
+  d.add_symbol(envs[3].data(), envs[3].size(), 1005, SwBoundary::kPost, /*retx=*/true);
   CHECK(d.boundary_open());
   CHECK(d.syms_retx() == 1);
   // 906, 907 lost in the transition; 908 is the first post-transition source.

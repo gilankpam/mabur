@@ -4,7 +4,7 @@
 
 #include "RadiotapBuilder.h"
 #include "TxMode.h"
-#include "mabur/sbi.h"
+#include "mabur/sw_wire.h"
 
 namespace mabur {
 
@@ -59,8 +59,11 @@ void write_dot11_header(uint8_t* out, uint16_t seq) {
 
 }  // namespace
 
-RadioTx::RadioTx(FrameSink& sink) : sink_(sink) {
-  cache_.store(std::make_shared<Cache>());
+RadioTx::RadioTx(FrameSink& sink) : sink_(sink) {}
+
+std::shared_ptr<RadioTx::Cache> RadioTx::load_cache() {
+  std::lock_guard<std::mutex> l(cache_mu_);
+  return cache_;
 }
 
 void RadioTx::set_ladder(const std::array<rc::LayerTxSpec, 2>& ladder,
@@ -69,6 +72,15 @@ void RadioTx::set_ladder(const std::array<rc::LayerTxSpec, 2>& ladder,
   for (size_t i = 0; i < ladder.size(); ++i)
     next->layers[i].radiotap =
         devourer::build_stream_radiotap(to_tx_mode(ladder[i], ladder[i].bw));
+  {
+    devourer::TxMode rm = to_tx_mode(ladder[0], ladder[0].bw);
+    rm.no_agg = true;
+    // NORMAL, not HIGH: the chip backs off before every HIGH frame, and the
+    // GS's next request starts in such a pause and is hit by the next
+    // re-send. A NORMAL burst leaves back to back.
+    rm.queue = devourer::TxQueue::Normal;
+    next->layers[3].radiotap = devourer::build_stream_radiotap(rm);
+  }
   if (probe) {
     // The probe airs alone (no_agg): folded into the current rung's
     // aggregate it would fly at the current rung's rate/width and its
@@ -77,16 +89,19 @@ void RadioTx::set_ladder(const std::array<rc::LayerTxSpec, 2>& ladder,
     pm.no_agg = true;
     next->layers[2].radiotap = devourer::build_stream_radiotap(pm);
   }
-  // Single atomic swap: the whole radiotap table changes together, so
+  // Single swap: the whole radiotap table changes together, so
   // send_body() (hot thread) can never observe a torn mix of old and new
   // layer entries.
-  cache_.store(next);
+  std::lock_guard<std::mutex> l(cache_mu_);
+  cache_.swap(next);
 }
 
 bool RadioTx::build_frame(const Cache& cache, uint8_t stream_id,
                           const uint8_t* body, size_t len,
                           std::vector<uint8_t>& out) {
-  size_t idx = stream_id == kProbeStreamId ? 2 : (stream_id >= 2 ? 0 : stream_id);
+  size_t idx = stream_id == kProbeStreamId ? 2
+               : (stream_id & kRetxMark) ? 3
+               : (stream_id >= 2 ? 0 : stream_id);
   const LayerCache& lc = cache.layers[idx];
 
   // Missing radiotap cache entry (e.g. called before set_ladder). Sequence
@@ -115,7 +130,7 @@ bool RadioTx::build_frame(const Cache& cache, uint8_t stream_id,
 }
 
 bool RadioTx::send_body(uint8_t stream_id, const uint8_t* body, size_t len) {
-  auto cache = cache_.load();
+  auto cache = load_cache();
   if (!build_frame(*cache, stream_id, body, len, scratch_)) return false;
 
   bool ok = sink_.send(scratch_.data(), scratch_.size());
@@ -129,7 +144,7 @@ bool RadioTx::send_body(uint8_t stream_id, const uint8_t* body, size_t len) {
 
 size_t RadioTx::send_bodies(const std::vector<UepBody>& bodies) {
   if (bodies.empty()) return 0;
-  auto cache = cache_.load();
+  auto cache = load_cache();
   if (pool_.size() < bodies.size()) pool_.resize(bodies.size());
 
   std::vector<FrameSink::View> views;

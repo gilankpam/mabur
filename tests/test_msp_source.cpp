@@ -1,7 +1,6 @@
 #include "mtest.h"
 #include "mabur/msp_source.h"
 #include "mabur/msp_dp.h"
-#include "mabur/sbi.h"
 #include "mabur/sw_decoder.h"
 #include "mabur/sw_wire.h"
 #include <functional>
@@ -60,7 +59,7 @@ TEST(emitted_bodies_are_msp_stream) {
   src.on_serial_bytes(blob.data(), blob.size(), 1000);
   REQUIRE(!bodies.empty());
   for (auto& b : bodies)
-    CHECK(sbi_peek_stream_id(b.data(), b.size()) == kMspStreamId);
+    CHECK(sw::peek_sid(b.data(), b.size()) == kMspStreamId);
 }
 
 TEST(clean_roundtrip_reassembles_snapshot) {
@@ -70,15 +69,13 @@ TEST(clean_roundtrip_reassembles_snapshot) {
   auto blob = screen_blob("HELLO");
   src.on_serial_bytes(blob.data(), blob.size(), 1000);
 
-  // Decode side: sbi_unpack -> SwDecoder -> reassembled snapshot bytes.
-  int block_payload = cfg.symbol_size + static_cast<int>(sw::kSwHeaderLen);
+  // Decode side: SwDecoder -> reassembled snapshot bytes.
   SwDecoder dec(SwConfig{cfg.symbol_size, cfg.window, 0.0});
   std::vector<std::vector<uint8_t>> snaps;
   for (auto& body : bodies) {
-    auto u = sbi_unpack(body.data(), body.size(), block_payload);
-    for (auto& env : u.survivors)
-      for (auto& pkt : dec.add_symbol(env.data(), env.size(), 1000))
-        snaps.push_back(pkt);
+    sw::SwHeader h;
+    REQUIRE(sw::verify(body.data(), body.size(), &h));
+    for (auto& pkt : dec.add_symbol(body.data(), body.size(), 1000)) snaps.push_back(pkt);
   }
   REQUIRE(snaps.size() == 1);
   // Replaying the reassembled snapshot reproduces the screen.
@@ -97,14 +94,11 @@ TEST(single_body_loss_recovers_via_repair) {
   src.on_serial_bytes(screen_blob("BBB").data(), screen_blob("BBB").size(), 2000);
   REQUIRE(bodies.size() >= 3);  // >= 2 sources + >= 1 repair
 
-  int block_payload = cfg.symbol_size + static_cast<int>(sw::kSwHeaderLen);
   SwDecoder dec(SwConfig{cfg.symbol_size, cfg.window, 0.0});
   int delivered = 0;
   // Drop the FIRST body (a source); repairs must recover it.
   for (size_t i = 1; i < bodies.size(); ++i) {
-    auto u = sbi_unpack(bodies[i].data(), bodies[i].size(), block_payload);
-    for (auto& env : u.survivors)
-      delivered += static_cast<int>(dec.add_symbol(env.data(), env.size(), 2000).size());
+    delivered += static_cast<int>(dec.add_symbol(bodies[i].data(), bodies[i].size(), 2000).size());
   }
   CHECK(delivered >= 2);  // both snapshots recovered despite the dropped source
 }

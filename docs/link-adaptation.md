@@ -95,33 +95,30 @@ Sideport: `link.rcf_slot.{au,probe,timeout,passthru,tail_ub_ms}`
 
 ## Probe stream — the promote gate
 
-**What it is.** The drone trails every video AU with one extra body: SBI
+**What it is.** The drone trails every video AU with one extra packet on
 stream id 5 (`kProbeStreamId`, `common/include/mabur/probe_wire.h`). This
 applies to base and enh AUs alike (`probe_follows()` in
 `drone/src/probe_source.h`), and never to a shed layer's AU, which never
 went on air.
 - **Rate.** That is 60 probes/s at 60 fps SVC-T, and the AU rate in
   general.
-- **Size.** Each probe body is exactly one video-body length:
-  `13 + bpb*(2 + kSwHeaderLen + symbol_size)`, which is 1405 B at the
-  shipped 332/bpb 4 geometry. It is derived from the same `FecCfg` as
-  video and never configured separately.
+- **Size.** Each probe packet is as long as the longest video packet,
+  `kSwHeaderLen + kVideoSymbolSize` = 21 + 1384 = 1405 B. It is not a
+  setting.
 - **Profile.** It flies at the profile of rung
   `current + link.probe.rung_offset` (default 1). That profile is commanded
   fresh in every RCF as `Rcf::probe_profile`. `0xFF` (`kNoProbeProfile`)
   means no probe: either `link.probe.enable = false` or the link is already
   on the top rung.
 
-Every sub-block repeats a 9-byte header: magic, seq, profile, `enh_fid`.
-So a body with one surviving block is still attributed rather than booked
-as `bpb` lost blocks. An FCS-failed probe PPDU still reaches `ProbeTrack`:
-`parse_probe_body` salvages the CRC-clean sub-blocks exactly as the video
-decoder does. Gating the probe sink on `crc_ok` would book every FCS-failing
-PPDU as a full `bpb`-block loss and bias the gate toward Lossy.
+The packet carries the common header and a 9-byte probe header: magic, seq,
+profile, `enh_fid`. It arrives whole or not at all: a probe that failed the
+radio's frame check is a lost probe, as a damaged video packet is a lost video
+packet.
 
 **Scoring rule: union across cards, AU count for expected, never seq gaps.**
 `ProbeTrack` ([`gs/src/probe_track.h`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/probe_track.h), `on_au(sid, fid)`) books one
-expectation of `bpb` blocks per video AU that begins. It does NOT book from
+expectation of one probe per video AU that begins. It does NOT book from
 probe sequence numbers. A wholly-lost probe stream carries its `seq` inside
 the lost bodies. Scoring from seq gaps would therefore read a 100 %-lost
 interval as silence (NoInfo) instead of loss, which is exactly the case
@@ -130,7 +127,7 @@ this gate exists to catch.
   for the COMMANDED profile only. A body that finalizes carrying a
   different profile (the RCF-lag tail after a rung change) increments one
   monotonic `off_profile` counter. It is "not scored", not "lost".
-- **Union.** `arrived_blocks` is the union (OR of survivor bitmaps) across
+- **Union.** `arrived_blocks` is the union across
   GS cards, because that is what video gets through the multi-card FEC
   dedup.
 - **No subtraction.** Every counter is non-decreasing. An off-profile body
@@ -166,13 +163,13 @@ always win. There is no probe state machine to abort.
   (`budget_enh_for(idx + 1)`), never the current rung's.
 - **Threshold.** A sample is Clean at `u_probe <= link.probe.max_util`.
   When the key is absent, the threshold is `down_util`.
-- **Sample floor.** A sample needs at least `link.probe.min_syms` expected
-  symbols to count.
+- **Sample floor.** A sample needs at least 4 expected probes to count. It
+  is not a setting.
 - **Silence.** With no usable sample for `link.probe.silence_ms`, the gate
   reads NoInfo.
 - **Streak.** The streak is counted in expected probe BODIES:
   `LinkHealth::probe_bodies_total` (ProbeTrack union
-  `expected_blocks / bpb`) feeds `ProbeGate::streak_bodies`, starting from
+  `expected_blocks`) feeds `ProbeGate::streak_bodies`, starting from
   the streak's first Clean sample. A body count fixes the gate's confidence
   regardless of fps or layer split. The gate is a zero-loss run test: a
   streak of n bodies passes with probability (1−p)^n.
@@ -195,7 +192,6 @@ Shipped values ([`gs/bundle/maburgs.default.toml`](https://github.com/gilankpam/
 | `link.probe.rung_offset` | 1 |
 | `link.probe.clean_bodies` | 90 |
 | `link.probe.max_util` | 0.05 |
-| `link.probe.min_syms` | 16 |
 | `link.probe.silence_ms` | 500 |
 
 Promote latency is about 1.5 s plus RCF lag at 60 fps.
@@ -263,7 +259,7 @@ on a virtual air clock.
   overload would keep the enh gate closed long after the air is free.
 
 **Backlog and gate.** `backlog = free_at − now` is read at every frame's
-arrival and stamped on the AU's bodies (SBI `air_ms`, carried into
+arrival and stamped on the AU's bodies (the header's `air_ms`, carried into
 `au.log`). When `air_clock.shed_ms` > 0 and the backlog is at or past it,
 the enh AU is dropped in `FramePipeline` before a frame id exists. That
 leaves no id gap, and base AUs are never dropped. A dropped AU never goes
@@ -319,16 +315,29 @@ case.
   the loss even when the video does not (`docs/fec-nack.md`).
 - **Util inputs** are pre-FEC source-symbol loss booked at ARRIVAL by
   `SwDecoder`'s `mabur::ArrivalTracker`. Each source seq is booked once,
-  when it crosses a settle line `link.arrival_guard_syms` (default 192)
-  behind the newest seq heard. Expected comes from the sequence advance,
+  when it crosses a settle line 48 packets behind the newest seq heard (not a
+  setting). Expected comes from the sequence advance,
   arrived means heard. These feed 500 ms `S1LossWindow`s (`s1_loss_cur`,
   `s3_loss_cur`). Arrival booking keeps the denominator independent of
   decoder progress after a re-key, so a post-promote window cannot read a
   near-empty bucket as 100 % loss.
-- **s3 liveness.** s3 is live only with at least `link.s3_min_syms`
-  expected enh symbols in the window, and only after `s3_settle_ms`
+- **s3 liveness.** s3 is live only with at least 13 expected enh packets
+  (not a setting) in the
+  window, and only after `s3_settle_ms`
   (default 300) has passed since the last transition. Enh silence (a shed,
   the air gate) is therefore no information, not loss.
+
+**Loss rules.** Four settings, all on by default, act on a lost frame when it
+is known to be lost instead of when a timer or a counter window says so. Loss
+comes from the send order (`docs/fec-nack.md` "when a packet is lost"). A
+receiver with a relay card runs with all four off.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `link.exact_loss` | `true` | A dead frame is the ladder's loss. A dead base frame puts at least 0.001 into the s1 residual and a dead enhance frame counts for `enh_lost_demote`, each at the next ladder step. Only a frame heard at the MCS now commanded counts: one sent at another rate left before the last change took effect. Also drives the re-send request and the enhance skip. |
+| `link.enh_lost_demote` | `true` | A lost enhance frame puts at least 0.001 into the s3 residual, so the ladder steps down (cause 4 above) without waiting for its packets to pass the decoder's horizon. Without `link.exact_loss` it needs `video.enh_skip_ms` ≥ 1. |
+| `link.decide_on_loss` | `true` | The ladder step for a newly lost frame runs at once, at most one per 10 ms, instead of at the next `link.feedback_ms`. Once per loss. The command still waits for its slot. |
+| `video.enh_skip_ms` | `8` | Gives up an enhance frame that cannot complete, and the rest of its group with it, so the next base frame is not held behind it. With `link.exact_loss` the frame goes when it is dead, and any value from 0 up means the same. Without it, this many ms after a later frame started to arrive; 0 is off. |
 
 **Transition attribution.** Every loss counter is split into current-rung
 and pre-transition (stale) parts by a per-stream watermark in
@@ -716,11 +725,11 @@ observability only and does not gate the mode.
   (`frame_pipeline_rate_change_reanchors_the_period_instead_of_booking_holes`).
 - **What the ladder needs under the thin stream.**
   1. **The probe gate's sample floor must stay under the thin stream's
-     window.** At `low_power.fps` × bpb 4 the gate's 500 ms window holds
-     `fps × 2` expected probe symbols. Keep `link.probe.min_syms` (16)
-     below `2 × low_power.fps`, or the gate reads NoInfo and holds every
-     promote while disarmed. The 90-body clean streak simply takes longer
-     at the lower AU rate. Pinned by
+     window.** At `low_power.fps` the gate's 500 ms window holds `fps / 2`
+     expected probes. The floor is 4, so it is always
+     reachable at the default `low_power.fps` of 30 (15 probes); below
+     8 fps the gate would read NoInfo and hold every promote while
+     disarmed. The 90-body clean streak simply takes longer at the lower AU rate. Pinned by
      `probe_gate_has_information_at_the_low_power_au_rate`.
   2. **The loss ratios are more sensitive.** A thin stream puts fewer
      symbols in each 500 ms window, so one lost aggregate reads as a

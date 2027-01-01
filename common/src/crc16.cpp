@@ -31,6 +31,7 @@ constexpr Tables make_tables() {
   return t;
 }
 constexpr Tables kTable = make_tables();
+
 }  // namespace
 
 uint16_t crc16_ccitt(const uint8_t* data, size_t len, uint16_t init) {

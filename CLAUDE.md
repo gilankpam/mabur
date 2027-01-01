@@ -107,7 +107,7 @@ Two kinds of doc, two rules:
 | carrier sense (CCA) on/off, the GS-send self-collision, the drone's RX channel view (`drone.radio.rx`), why the OSD LOSS row reads what it reads, the pending cca-on flight gate | `docs/findings/2026-09-23-cca-on.md` |
 | 40 MHz (HT40): which rungs fly 40, per-width tables, pair candidates, the boot scan's pair pick, no_agg, scanlog 6 / ctllog 12, the derived receiver width | `docs/bw40.md` (as built: per-rung width, pairs, scan, no_agg) + `docs/findings/2026-09-23-bw40-sweep.md` ("Start here") |
 | the VTX onboard SD recorder ([record], dvr.target, the RCF rec byte, OSD REC field), VENC bind-peer order, the MI /proc/mi_modules/mi_venc per-stage delay instrument, the startup vanish-counter ratchet | docs/vtx-recorder.md (as built) + docs/findings/2026-09-26-sd-record.md (spike) |
-| the drone↔GS protocol as a whole: every frame type and its bytes, SBI bodies, the session lifecycle, caps, which versions can talk | docs/rc-protocol.md |
+| the drone↔GS protocol as a whole: every frame type and its bytes, the data packet, the session lifecycle, caps, which versions can talk | docs/rc-protocol.md |
 | pairing / the link key file, SipHash tag, session nonces, KEY MISMATCH, auth_reject | docs/link-pairing.md |
 | the software NACK (base-layer selective repeat): T_NACK, the retx ring, the air bucket, the retx accounting class, feclog 3 | docs/fec-nack.md (as built) + docs/findings/2026-10-05-fec-nack-spike.md (spike) |
 | H.265 row slices: slice salvage (SliceAssembler, skip-slice fills, `[venc] slices`, FrameHdr `slice_rows`, `kRecFlagSliceSalvaged`, aulog 5) and streamed decode (AU ring v4 open slots, StreamFeeder, the decoder-input thread (FeedLoop), `[decoder] stream`, the MPP patches in [`gs/player/mpp-patches/`](https://github.com/gilankpam/mabur-ground/blob/master/gs/player/mpp-patches/), the stream-mode GS image and its p1 flash) | docs/slices.md (as built) + docs/findings/2026-10-09-venc-slice.md; flashing: mabur-ground's docs/deploy.md |
@@ -121,10 +121,12 @@ Design specs and plans live in `docs/superpowers/` — **gitignored**, so
 they are on this machine only and anything that must survive belongs in a
 committed `docs/` page instead. Never cite them from code comments.
 
-## Compatibility policy — there isn't one
+## Compatibility policy — two promises, nothing else
 
 One drone, one GS, one operator, and both ends always run the latest
-build. mabur owes nothing to old peers, old configs, or old consumers.
+build. mabur owes nothing to old peers or old consumers. It keeps two
+promises: a new release starts on the settings file the release before
+left, and the handshake is frozen.
 
 - **Wire formats are free to change.** Bump `RC_VERSION`, resize the Telem
   struct, drop dead RCF fields. No deprecation cycle, no reserved bytes,
@@ -141,17 +143,27 @@ build. mabur owes nothing to old peers, old configs, or old consumers.
   session directory's log files), `gs/player`'s OSD, all in mabur-ground —
   **in the same mabur-ground commit** that changes the format, not to keep
   the old shape alive.
-- **Config keys are free to change.** A removed key failing boot is the
-  intended forcing function, not a regression. No migration shims. The
-  drone's tuning lives in `maburd`'s built-in defaults and its shipped file
-  holds only per-drone keys; `maburd --migrate-config` drops keys a binary
-  does not know, and both drone install paths (`bundle/install.sh` and the
-  over-the-air install) run it with the new binary before swapping it in
-  (`docs/deploy.md`). A config copied or binary started by hand is not
-  migrated.
+- **Config keys are free to change, but an upgrade never stops on one.**
+  A new release starts on the settings file the release before left. A
+  removed or renamed key is dropped or skipped, never carried: a renamed
+  key starts at the new key's default. No daemon rewrites its own file at
+  start.
+  - **Drone: dropped at install.** The drone's tuning lives in `maburd`'s
+    built-in defaults and its shipped file holds only per-drone keys;
+    `maburd --migrate-config` drops keys a binary does not know, and both
+    install paths (`bundle/install.sh` and the over-the-air install) run
+    it with the new binary before swapping it in, keeping the previous
+    file (`docs/deploy.md`). The loader itself still refuses an unknown
+    key: a config copied or a binary started by hand is not migrated.
+  - **GS: skipped at start.** Not every GS has an install step (a
+    reflashed image, the web page, the headset), so the loader carries the
+    names: the commit that removes a GS key adds it to `kIgnoredKeys` in
+    mabur-ground's `gs/src/config.cpp`. The key is skipped, the start log
+    names it, and the file is left as it is. Names stay in the list. Any
+    other unknown key still stops the start: that is how a typo is found.
 - **There is no rollback contract.** An old binary needs its old config
   restored alongside it, always. Prefer rolling forward.
-- **The one exception: the frozen handshake.** The 802.11 framing of
+- **The frozen handshake.** The 802.11 framing of
   control frames, the RC prefix, DISC, DISC_ACK, the tag construction,
   the `T_MAV`/`T_MAV_UP` envelope, the CRC, and the four mabur update
   messages (`MABUR_IDENT_REQ`, `MABUR_IDENT`, `MABUR_UPDATE`,

@@ -13,10 +13,11 @@ different versions exchange only the frozen handshake
 in BOTH directions, so the symptom is no control link and no video.
 Restarting either daemon does not fix a version mismatch; finish the
 deploy. The RC wire goldens live in
-`tests/test_rc.cpp`. `RC_VERSION` 20 (the drone measures its own TX walls) is a flag day like
-every other bump, and it also removes the drone's per-width wall-table and
-coding-flag config keys: a config that still has one fails boot, and the
-old binary refuses a config without them. On the drone,
+`tests/test_rc.cpp`. `RC_VERSION` 21 is a flag day like every other bump.
+A drone config that still has a removed key (the per-width wall tables and
+coding-flag keys, `fec.symbol_size`, `fec.window`, `fec.blocks_per_body`,
+`fec.flush_ms`, `radio.tx_threads`)
+fails boot. On the drone,
 `bundle/install.sh` and the over-the-air install remove those lines
 themselves (below); by hand: stop `maburd`, run the new binary's
 `maburd --migrate-config`, swap the binary, start. Then `maburgs` with
@@ -225,12 +226,16 @@ A watchdog thread (`drone/src/igi_floor_watchdog.h`, fed by
 `drone/src/send_timer.h`) raises the floor in flight. It times every video
 send, on the sender pool and on the direct path, and judges one-second
 windows. A window is slow when its longest radio send is 30 ms or more, or
-when the chip's TX queue is 60 % full or more at its deepest in the window
-(the queue is read every 100 ms; frames can back up inside the chip while
-USB sends still return quickly). A window that is not slow is clean when
-the chip queue stayed under 30 % (a healthy link peaks near 22 %), and
-murky between 30 % and 60 %. Two slow windows among the last three judged
-ones within 30 s start an episode; murky and clean windows do not count
+when the middle one of its chip TX queue readings is 60 % full or more (the
+queue is read every 100 ms, about ten readings a window; frames can back up
+inside the chip while USB sends still return quickly). The middle reading
+is judged, not the deepest: the sender keeps two USB transfers pending
+(devourer's `tx.data_inflight`), so most of every frame waits in the chip
+queue and a healthy link peaks near 60 % at the top rung, but the queue
+empties before the next frame; a stall holds it full. A window that is not
+slow is clean when the middle reading is under 45 % (a healthy link stays
+at 41 % or less), and murky between 45 % and 60 %. Two slow windows among
+the last three judged ones within 30 s start an episode; murky and clean windows do not count
 toward it.
 
 - The floor steps up by `+2`, then `+4`, then `+8`, then goes straight to
@@ -318,7 +323,7 @@ rather than reinterpreting it:
 | `key = true` / `false` | everything else |
 
 An int loads into a float field (`airtime_budget = 1` is fine); a float
-never loads into an int field (`symbol_size = 332.0` fails).
+never loads into an int field (`feed_batch = 1.0` fails).
 
 Two ordering rules TOML imposes: top-level scalars must precede the first
 `[table]` header, and once `[[link.ladder]]` opens you cannot go back to
@@ -412,13 +417,12 @@ fails boot if either appears alongside `[[stats.out]]`
   export list is gone."
 
 **Scripted edits.** Keys sit under `[table]` headers rather than dotted
-paths, so a bare `sed -i 's/^symbol_size.*/symbol_size = 656/'` hits
-`[fec]` **and** `[msp]` — the same trap exists for `enable`, `window`,
-`port` and `host`. Anchor the range:
+paths, so a bare `sed` hits every table that has a key of that name:
+`enable`, `port` and `host` are the traps. Anchor the range:
 
-    sed -i '/^\[fec\]/,/^\[/ s/^symbol_size[[:space:]]*=.*/symbol_size = 656/' /etc/mabur.toml
+    sed -i '/^\[msp\]/,/^\[/ s/^symbol_size[[:space:]]*=.*/symbol_size = 1024/' /etc/mabur.toml
 
-The bundles column-align their `=` (`symbol_size     = 332`) — a naive
+The bundles column-align their `=` (`symbol_size    = 1312`) — a naive
 `^symbol_size = ` anchor matches nothing against that padding and sed
 still exits 0, so a hand-written replacement must tolerate the padding the
 way the anchor above does. Do not "fix" the bundle files' alignment to make
@@ -518,8 +522,10 @@ prints it, only the fingerprint).
 
 - Use `scp -O`: the drone's dropbear has no sftp-server, so modern scp's
   default sftp mode fails. (`-O` works against the GS's openssh too.)
-- `maburd` is a glibc-DYNAMIC armv7 binary (`tools/build-arm.sh`; libusb is
-  linked statically). Every NEEDED library is on the OpenIPC rootfs;
+- `maburd` is a glibc-DYNAMIC armv7 binary. libusb is linked statically, in
+  the bench build (`tools/build-arm.sh`) and in the image alike, because ours
+  carries a patch (`tools/build-libusb-static.sh`): that way an over-the-air
+  update brings it too. Every NEEDED library is on the OpenIPC rootfs;
   `libstdc++.so.6` lives in `/usr/lib`, not `/lib`.
 - `maburd` runs the encoder in-process. There is no `venc.bitrate` key: the
   encoder rate comes only from `RcAgent::run_bitrate_policy()`

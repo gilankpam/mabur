@@ -22,8 +22,11 @@ TEST(put_get_hit_miss_and_overwrite) {
   CHECK(r.get(15, out) && out[0] == 15 && out[1] == 2);
   CHECK(r.get(12, out) && out[0] == 12);
   CHECK(!r.get(99, out));
-  r.put(16, e, 2);                                        // wrong length: ignored
+  const uint8_t big[4] = {9, 9, 9, 9};
+  r.put(16, big, 4);                                      // longer than a slot: ignored
   CHECK(!r.get(16, out));
+  r.put(17, e, 2);                                        // shorter: kept (its header names its length)
+  CHECK(r.get(17, out));
 }
 
 TEST(concurrent_reader_never_sees_a_torn_envelope) {

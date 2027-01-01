@@ -37,14 +37,6 @@ struct RadioCfg {
   // and CCK ride the one legacy wall regardless of width).
   int legacy_wall_rel = 63;
   double wall_margin_db = 1.0;
-  // Parallel USB sender threads (URBs in flight). The 8822E flow-controls
-  // sync bulk-OUT URBs (~0.4 ms acceptance handshake + FIFO drain), so a
-  // single blocking sender caps air throughput at ~26 Mbps regardless of
-  // MCS; ~4 saturate (linkbench bisect, devourer
-  // docs/aggregation.md). 1 = strict on-air frame order (>1 can swap
-  // ≤3-frame URB batches, which the seq-addressed FEC datapath and
-  // the GS max-seq delivery accounting both tolerate).
-  int tx_threads = 4;
   // LDPC on video, probe and control frames. false = BCC, for a GS card
   // that cannot decode HT-LDPC (RTL8821AU, bench: 1/1000 LDPC vs
   // 900+/1000 BCC). Costs every GS the LDPC coding gain while off.
@@ -61,25 +53,15 @@ struct RadioCfg {
 };
 
 struct FecCfg {
-  // Per-layer symbol size (stream 0..1). JSON accepts a scalar (fans out)
-  // or a 2-array. Big symbols suit the bulk enhance layer (1): fewer
-  // symbols lost per body, window spans more airtime, cheaper GF per byte
-  // (burst_sim table). Layer 0 (critical NALs) stays small so VPS/SPS/PPS
-  // seal without padding/latency.
-  std::array<int, 2> symbol_size = {332, 332};
-  // Sliding-window burst budget: a layer at overhead ov survives a hole of
-  // up to L <= window*ov/(1+ov) consecutive lost symbols. 64 lets the
-  // ov-0.50 layer survive a run of L=64*0.50/1.50≈21 lost symbols, more
-  // than one bpb-4 body.
-  int window = 64;
-  std::array<int, 2> blocks_per_body = {4, 4};
+  // One FEC symbol in one radio packet, both layers: 1405 bytes less the
+  // packet header.
+  int symbol_size() const { return kVideoSymbolSize; }
   // Literal air overhead: the fraction of repair bytes over source bytes
   // actually put on air, not a scaled command value — no uep_layer_overhead
   // ladder translation. Default 0.5 matches the flattened reference ladder.
   double base_overhead = 0.5;
-  int flush_ms = 25;
   // Feed grouping: release sealed bodies to the TX writer in groups of N
-  // (TxQueue wakeup batching + grouped pool submit) so URBs fill their
+  // (TxQueue wakeup batching) so URBs fill their
   // 3-descriptor cap and A-MPDU aggregates can form, instead of the
   // per-body trickle that ships every body alone (~360 µs metronome,
   // dq-spike findings §17). 0/1 = streaming push (per-body wakeups), and 1

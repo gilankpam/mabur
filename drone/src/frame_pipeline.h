@@ -34,7 +34,7 @@ class FramePipeline {
   // bodies flow through sink as each seals (UepBodySink), so the hot loop
   // can hand them to the TxQueue while later FEC blocks are still packing.
   // last_enc_us() is latched before the first sink call, so the sink may
-  // read it to patch sbi_set_enc_us. The vector overload wraps this one.
+  // read it to patch sw::set_enc_us. The vector overload wraps this one.
   void encode(UepEncoder& uep, uint8_t* buf, size_t payload_len,
               const VencFrameMeta& meta, uint64_t now_ms,
               const UepBodySink& sink);
@@ -91,8 +91,8 @@ class FramePipeline {
   // unknown), latched by encode() right after the shed check — a shed frame
   // returns before it, so this stays at the prior non-shed value. The
   // hot-thread push site (drone/src/maburd/hot_thread.cpp) reads this back to patch
-  // sbi_set_enc_us into every body encode() just returned, since the SBI
-  // header sits outside the FEC envelope and can only be patched post-pack.
+  // sw::set_enc_us into every body encode() just returned, since the
+  // duration sits in the packet header and is patched once the packet is built.
   uint16_t last_enc_us() const { return last_enc_us_; }
 
   // Frames where the producer ENHANCE flag and the TRAIL_N scan disagreed.

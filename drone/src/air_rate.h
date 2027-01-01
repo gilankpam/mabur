@@ -5,7 +5,7 @@
 // Both drone consumers of "how fast does the air drain" price off this,
 // never off the nominal rate alone: RcAgent::run_bitrate_policy (so
 // encoder.airtime_budget is a fraction of capacity the link actually
-// delivers) and the air clock (so the enh shed gate and the SBI air_ms
+// delivers) and the air clock (so the enh shed gate and the header's air_ms
 // stamp see the same pipe the policy filled).
 #include <array>
 

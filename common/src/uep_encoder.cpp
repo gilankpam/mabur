@@ -18,16 +18,14 @@ std::array<uint32_t, 2> random_initial_seqs() {
   for (auto& s : seqs) s = dist(gen);
   return seqs;
 }
+
 }  // namespace
 
-UepEncoder::UepEncoder(const std::array<UepLayerCfg, 2>& layers, int flush_ms,
-                       FecWorker* worker)
+UepEncoder::UepEncoder(const std::array<UepLayerCfg, 2>& layers)
     : layers_{[&] {
         const auto seq = random_initial_seqs();
-        return std::array<Layer, 2>{Layer(layers[0], 0, seq[0], worker),
-                                     Layer(layers[1], 1, seq[1], worker)};
-      }()},
-      flush_ms_(flush_ms) {}
+        return std::array<Layer, 2>{Layer(layers[0], 0, seq[0]), Layer(layers[1], 1, seq[1])};
+      }()} {}
 
 SwEnvSink UepEncoder::env_sink(Layer& layer, const UepBodySink& sink) {
   return [&layer, &sink](const uint8_t* env, size_t n) {
@@ -35,28 +33,13 @@ SwEnvSink UepEncoder::env_sink(Layer& layer, const UepBodySink& sink) {
       sw::SwHeader h;
       if (sw::parse_header(env, n, &h) && !h.repair) (*layer.tap)(layer.sid, h.seq, env, n);
     }
-    auto b = layer.packer.add_one(env, n);
-    if (!b.empty()) sink(UepBody{layer.sid, std::move(b)});
+    sink(UepBody{layer.sid, std::vector<uint8_t>(env, env + n)});
   };
 }
 
 void UepEncoder::set_source_tap(UepSourceTap tap) {
   tap_ = std::move(tap);
   for (auto& l : layers_) l.tap = tap_ ? &tap_ : nullptr;
-}
-
-void UepEncoder::emit_flush(Layer& layer, const UepBodySink& sink) {
-  auto b = layer.packer.flush_one();
-  if (!b.empty()) sink(UepBody{layer.sid, std::move(b)});
-}
-
-void UepEncoder::drain_layer(Layer& layer, std::vector<UepBody>& out, bool join) {
-  const UepBodySink sink = [&](UepBody&& b) { out.push_back(std::move(b)); };
-  const SwEnvSink es = env_sink(layer, sink);
-  layer.sw.flush(es);
-  if (join)
-    for (auto& e : layer.sw.finish()) es(e.data(), e.size());
-  emit_flush(layer, sink);
 }
 
 void UepEncoder::add_frame(int stream_id, const uint8_t* data, size_t len,
@@ -67,38 +50,51 @@ void UepEncoder::add_frame(int stream_id, const uint8_t* data, size_t len,
     ++layer.dropped_count;
     return;
   }
-  // Declares the frame before fragmenting it so SwEncoder knows its repair
-  // span (frame_window) and how much of its tail to hold (frame_hold_syms):
-  // n is Fragmenter::chunk_count's exact chunk count, which fragment() below
-  // will also produce, one SwEncoder seal per chunk (modulo the usual
-  // concatenation packing).
-  const size_t n = Fragmenter::chunk_count(len, layer.usable);
-  const int window = frame_window(n, layer.sw.window());
-  layer.sw.begin_frame(
-      n, frame_hold_syms(n, window, layer.sw.overhead(), layer.bpb), window);
+  // The frame is cut into parts of at most one window of packets, each its
+  // own FEC frame: its repairs cover that part only and are built here, on
+  // the calling thread, as the part ends. n is Fragmenter::chunk_count's
+  // exact chunk count, which fragment() below also produces, one SwEncoder
+  // seal per chunk.
+  const size_t win = static_cast<size_t>(layer.sw.window());
+  size_t n = Fragmenter::chunk_count(len, layer.usable);
+  // Equal-size packets: the frame is cut into its n packets evenly, so none
+  // of them carries padding beyond n - 1 bytes.
+  int usable = layer.usable;
+  size_t sym = 0;
+  if (len > 0) {
+    usable = static_cast<int>((len + n - 1) / n);
+    n = Fragmenter::chunk_count(len, usable);
+    sym = static_cast<size_t>(usable) + Fragmenter::kHdrLen + 2;
+  }
+  const size_t parts = (n + win - 1) / win;
+  const size_t per = (n + parts - 1) / parts;   // packets in every part but the last
   const SwEnvSink es = env_sink(layer, sink);
+  const auto begin_part = [&](size_t first) {
+    const size_t k = std::min(per, n - first);
+    // A part fits the window, so all its repairs are held to its end; with
+    // repairs off nothing is held and the part carries no frame fields.
+    layer.sw.begin_frame(k, layer.sw.overhead() > 0.0 ? k : 0, frame_no_++, sym);
+  };
+  // seal() closes the partial tail symbol; flush() then builds the part's
+  // repairs.
+  const auto end_part = [&] {
+    layer.sw.seal(es);
+    layer.sw.flush(es);
+  };
+  size_t fed = 0;
+  begin_part(0);
   // Fragment header + frame bytes go straight into the envelope buffer as
-  // two spans: no fragment vector, no envelope vector, no packer copies.
-  layer.frag.fragment(data, len, layer.usable,
+  // two spans: no fragment vector, no envelope vector.
+  layer.frag.fragment(data, len, usable,
                       [&](const uint8_t* hdr, const uint8_t* chunk, size_t n2) {
+                        if (fed && fed % per == 0) {
+                          end_part();
+                          begin_part(fed);
+                        }
                         layer.sw.add_packet(hdr, Fragmenter::kHdrLen, chunk, n2, es);
+                        ++fed;
                       });
-  // The frame's sources close their body first; the frame-end repairs go in
-  // the next one, so a lost body takes either the sources or their repairs,
-  // never both. seal() closes the partial tail symbol without spending its
-  // credit — begin_frame already arranged for the held tail to cover it;
-  // flush() then spends the frame's remaining credit (the held tail plus
-  // any front fraction), rounded up and built inline; a declared frame gets
-  // no separate tail repair. Also flush the SBI packer's pending group
-  // after each step as a short body — otherwise envelopes just sealed
-  // above sit buffered until a future frame's envelopes happen to fill the
-  // group, defeating the "ship now" point of the frame-end seal.
-  layer.sw.seal(es);
-  emit_flush(layer, sink);
-  layer.sw.flush(es);
-  emit_flush(layer, sink);
-  layer.last_activity_ms = now_ms;
-  layer.has_activity = true;
+  end_part();
 }
 
 std::vector<UepBody> UepEncoder::add_frame(int stream_id, const uint8_t* data,
@@ -106,40 +102,6 @@ std::vector<UepBody> UepEncoder::add_frame(int stream_id, const uint8_t* data,
   std::vector<UepBody> out;
   add_frame(stream_id, data, len, now_ms,
             [&](UepBody&& b) { out.push_back(std::move(b)); });
-  return out;
-}
-
-void UepEncoder::collect(const UepBodySink& sink) {
-  for (int sid = 0; sid < kNumStreams; ++sid) {
-    Layer& layer = layers_[static_cast<size_t>(sid)];
-    // Read idle BEFORE the drain: idle means every repair is already in
-    // the done list, so the flush below ships a complete group. Reading it
-    // after could see a job finish between the two and strand its envelope
-    // as a one-block body at the next harvest.
-    const bool idle = !layer.sw.repairs_outstanding();
-    layer.sw.collect(env_sink(layer, sink));
-    if (idle) emit_flush(layer, sink);
-  }
-}
-
-std::vector<UepBody> UepEncoder::poll(uint64_t now_ms) {
-  std::vector<UepBody> out;
-  for (int sid = 0; sid < kNumStreams; ++sid) {
-    Layer& layer = layers_[static_cast<size_t>(sid)];
-    if (!layer.has_activity) continue;
-    if (now_ms - layer.last_activity_ms < static_cast<uint64_t>(flush_ms_)) continue;
-
-    drain_layer(layer, out, /*join=*/false);
-  }
-  return out;
-}
-
-std::vector<UepBody> UepEncoder::flush_all() {
-  std::vector<UepBody> out;
-  for (int sid = 0; sid < kNumStreams; ++sid) {
-    Layer& layer = layers_[static_cast<size_t>(sid)];
-    drain_layer(layer, out, /*join=*/true);
-  }
   return out;
 }
 

@@ -126,14 +126,14 @@ TEST(rcf_matches_golden_wire) {
   //   std::fprintf(stderr, "%s\n", mtest::hex(wire).c_str());
   // Reverting any pack_rcf() layout change without updating these fails
   // here, which is the point -- the format cannot drift silently.
-  // Re-pinned for the RC_VERSION 19 -> 20 bump: version byte 2 moved,
+  // Re-pinned for the RC_VERSION 20 -> 21 bump: version byte 2 moved,
   // re-deriving the tag + CRC over the changed body.
   const std::vector<std::string> GOLDEN = {
-      "43521401000700243232ff000000000000511e5798208020d42d0c",
-      "4352140100ffff006464ff00000300c8004ce51c5f78005bbe8ae5",
+      "43521501000700243232ff0000000000002799b0fe61e77d912d1a",
+      "4352150100ffff006464ff00000300c80015b3add23f73a0e7f65e",
       // Asym pair (base 1.0 / enh 0.5): ENH actually rides a different
       // literal overhead than BASE here, not a duplicated equal-pair scalar.
-      "43521401002a00086432060000025adbff997aee266dc326775639",
+      "43521501002a00086432060000025adbff2065d3c58a3565655359",
   };
   auto j = mtest::load_json(std::string(MABUR_VECTOR_DIR) + "/rc.json");
   REQUIRE(j["rcf"].size() == GOLDEN.size());
@@ -268,8 +268,9 @@ TEST(telem_round_trip_and_golden) {
   t.rx_own = 13; t.rx_foreign = 14; t.rx_crcfail = 15;
   // VTX recorder status: state 2 (Error) | err 5 (LowSpace) << 2.
   t.rec_status = 0x16;
+  t.igi_floor = 0x28;
   auto wire = mabur::rc::pack_telem(t);
-  CHECK(wire.size() == 57 + 2);
+  CHECK(wire.size() == 58 + 2);
   CHECK(mabur::rc::frame_type(wire.data(), wire.size()) == mabur::rc::T_TELEM);
   auto back = mabur::rc::parse_telem(wire.data(), wire.size());
   REQUIRE(back.has_value());
@@ -294,12 +295,11 @@ TEST(telem_round_trip_and_golden) {
   CHECK(back->rec_status == 0x16);
   CHECK(back->nack_rx == 0 && back->retx_syms == 0 && back->retx_refused == 0);
   CHECK(back->chip_caps == 0 && back->width == 0);
+  CHECK(back->igi_floor == 0x28);
   // Golden pin: byte-exact wire so the format can never drift silently.
-  // Re-pinned for the RC_VERSION 19 -> 20 bump: the version byte and the
-  // CRC it feeds.
   const std::string GOLDEN =
-      "43521404090201022d0034127766554433221100a0860100282307000000d2040200"
-      "333415163d48000d000e000f00160000000000000000001d60";
+      "43521504090201022d0034127766554433221100a0860100282307000000d2040200"
+      "333415163d48000d000e000f0016000000000000000000280b95";
   CHECK(mtest::hex(wire) == GOLDEN);
   // Corrupt/truncate rejection, mirroring the disc_ack tests:
   auto trunc = wire; trunc.pop_back();
@@ -368,13 +368,13 @@ TEST(version_mismatch_rejected_both_directions) {
   CHECK(mabur::rc::parse_rcf(body.data(), body.size()).has_value());
 
   // Byte 2 is the version. Any other version must be refused outright —
-  // including 19, the version before the bump to 20.
+  // including 20, the version before the bump to 21.
   auto v_old = body;
-  v_old[2] = 19;
+  v_old[2] = 20;
   CHECK(!mabur::rc::parse_rcf(v_old.data(), v_old.size()).has_value());
 
   auto v_future = body;
-  v_future[2] = 21;
+  v_future[2] = 22;
   CHECK(!mabur::rc::parse_rcf(v_future.data(), v_future.size()).has_value());
 
   // The same guard must hold for telemetry, which travels the opposite
@@ -455,17 +455,17 @@ TEST(foreign_rc_version_predicate) {
 TEST(telem_ack_is_the_cal_active_bit_alone) {
   // The anchor never leaves the drone: the radio-ownership gate is flags
   // bit6 and nothing else (dropping the anchor shrank TELEM_LEN by one
-  // byte). TELEM_LEN is 57.
+  // byte). TELEM_LEN is 58.
   mabur::rc::Telem t;
   t.flags = 0x40;
   auto b = mabur::rc::pack_telem(t);
-  CHECK(b.size() == 57 + 2);  // body + crc16
+  CHECK(b.size() == 58 + 2);  // body + crc16
   auto got = mabur::rc::parse_telem(b.data(), b.size());
   REQUIRE(got.has_value());
   CHECK((got->flags & 0x40) != 0);
 }
 
-TEST(rc_version_is_20) { CHECK(mabur::rc::RC_VERSION == 20); }
+TEST(rc_version_is_21) { CHECK(mabur::rc::RC_VERSION == 21); }
 
 // Types 5 and 6 were T_CAL_CMD / T_CAL_RESULT; deleted, not reused. A frame
 // doctored to either type must parse as nothing (every type-specific
@@ -761,7 +761,7 @@ TEST(frozen_goldens) {
 TEST(telem_carries_caps_and_width) {
   Telem t; t.chip_caps = 0x000F; t.width = 40;
   auto w = pack_telem(t);
-  CHECK(w.size() == 57 + 2);
+  CHECK(w.size() == 58 + 2);
   auto p = parse_telem(w.data(), w.size());
   REQUIRE(p.has_value());
   CHECK(p->chip_caps == 0x000F);

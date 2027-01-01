@@ -19,12 +19,12 @@ has arrived and decoded, so:
     air_bytes         = payload_bytes × (1 + overhead(sid)) (+ framing)
 
 The nominal `len·(1+ov)` term underestimates real air at large frames:
-SBI/fragment framing and repair quantization measured a reproducible ~2×
+header and fragment framing and repair rounding measured a reproducible ~2×
 gain error in the open-loop model
 (`docs/findings/2026-08-29-airtime-balance-spike.md`), and framing excess
 runs ~5 % at large frames, more as frames shrink. Nothing compensates for
 it at run time; `encoder.airtime_budget` absorbs it (§7: real
-time-occupancy ≈ budget × ~1.16).
+time-occupancy ≈ budget × ~1.16, more on small frames).
 
 ### The encoder bitrate formula
 
@@ -119,10 +119,9 @@ continuously — one repair per whole `overhead` credit, as it accrues —
 does not leave a frame's tail with no repair at all: a repair still
 fires every `1/ov` seals, and the undeclared streams add a frame-end
 tail repair of their own as a backstop. The weakness is depth, not
-absence: a frame's last ~`bpb/ov` trailing symbols (where `bpb` is the
-layer's `blocks_per_body` and `ov` its overhead) have fewer than one
-body's worth (`bpb`) of repairs behind them inside the frame, so a loss
-there draws on a thinner repair set and often waits for the next frame
+absence: a frame's last ~`1/ov` packets (`ov` is the layer's overhead)
+have less than one repair behind them inside the frame, so a loss
+there often waits for the next frame
 of the layer (two display periods at 120 fps, since base and enhance
 alternate), completes next to it, and the display drops one of the
 pair. The undeclared streams (MSP, linkbench) run exactly this
@@ -130,56 +129,45 @@ continuous placement, plus one tail repair built at `flush()` as a
 burst-tail backstop.
 
 Every video frame declares itself instead (`UepEncoder::add_frame` calls
-`SwEncoder::begin_frame` before fragmenting it, with
-`n = Fragmenter::chunk_count(len, usable)`). The frame first picks its own
-repair span, `window = frame_window(n, fec.window)`: `n + 32`, never below
-`fec.window` and never above 128 (a `fec.window` above 128 wins). `begin_frame`
-then holds the credit on that frame's trailing `frame_hold_syms(n, window,
-overhead, blocks_per_body)` seals to the frame's own `flush()` instead of
-spending it as it accrues. A frame that fits in one window (`n <= window`) holds
-its entire credit to the end — nothing to spend early. A bigger frame
-spends its front normally and holds only its tail: `T =
-ceil(blocks_per_body / overhead)` seals, clamped to the window and to the
-frame itself — enough held credit that the frame-end batch rounds up to
-about one body's worth of repair blocks. `flush()` closes the frame by
-rounding the held credit up (`ceil`) and building that many repairs
-inline on the hot thread, each covering every symbol of the frame (up to
-the window), in a body of their own right behind the frame's last source
-body; the remainder below the next whole repair is forgiven, not carried
-into another frame. A declared frame gets no separate tail repair — the
-frame-end batch replaces it.
+`SwEncoder::begin_frame` before fragmenting it). Its repairs cover only that
+frame and leave together right behind its last source:
 
-**Why not a fixed block count.** A fixed-size hold is blind to the
-layer's own repair economics: at low overhead it leaves a tail share
-thinner than one body with no reach-back from the next frame to cover
-it (that frame's own repairs are held to *its* end too), and at high
-overhead it holds more than it needs to. Sizing the hold from
-`blocks_per_body` and `overhead` instead ties the frame-end batch
-directly to that economics. With the default window and overheads, the
-held tail is never narrower than about one body's worth of repair
-blocks; the clamp to `window` only binds when `overhead <
-blocks_per_body / window` — a repair rate thin enough that one body's
-credit takes longer than a whole window of seals to accrue.
+- **Equal packets.** The frame is cut into the fewest packets that hold it
+  (`n`), all of one size, so no packet carries padding beyond a few bytes. The
+  largest symbol is 1384 B (`kVideoSymbolSize`), a 1405 B packet with its
+  21-byte header.
+- **Parts.** A frame of more than 128 packets (`kFrameWindowCap`, about
+  175 kB) is cut into equal parts of at most 128, each its own FEC frame with
+  its own frame number and repairs, so a big frame is protected throughout.
+- **Repair count.** `ceil(n × ov)`, at most what the code can build. The
+  rounding is not carried into another frame, and there is no separate tail
+  repair.
+- **The code.** A systematic Reed-Solomon code over GF(256), built with an
+  additive FFT (`common/src/rs_fft.cpp`) on the hot thread as the part ends.
+  Any `n` of the part's packets rebuild it. Its cost grows with
+  `n × log2(repairs)`. It has room for 256 packets, repairs rounded up to a
+  power of two, so a full part of 128 takes up to 128 repairs.
 
-**Why the span follows the frame.** Up to `n = 128` every repair of the
-frame-end batch covers the whole frame, so any loss in it can use any repair,
-and from `n <= 96` the batch also reaches 32 symbols of the frame before it.
-`fec.window` stays the floor because the burst budget is absolute: a 30-symbol
-frame needs the reach as much as a 90-symbol one. The cap is there for the
-drone's CPU, repairs x span grows with the square of the frame size and the
-frame-end batch is built inline on the hot thread; a frame past 128 falls under
-the tail rule above with a span of 128.
+With repairs off (`overhead <= 0`) nothing is built and the packets carry no
+frame fields.
 
-`fec.window = 64` is the burst budget — how many trailing symbols a single
-repair, or a frame-end batch, can reach back across at the least — not a
-frame-end-specific knob, and there is no separate config key for the
-frame-end rule: it applies to every declared frame unconditionally. Undeclared
-streams repair over `fec.window`. The repair header carries `seq` and `window_len`
-unchanged, so the wire and the GS decoders need no changes for either
-placement. Because the span now varies per frame, the GS gap timeout sizes its
-wait from `SwDecoder::repair_window_recent` (the largest span of the last one
-to two seconds), not from the session's high-water mark, which one big frame
-would otherwise raise for good.
+**Why the reach stops at the frame.** A repair that also covers an earlier
+frame carries that frame's losses as extra unknowns. After a dropout, every
+new repair would hold old losses, and the next frames could not be solved
+either: at a low rate a base frame is about 11 packets, so a reach of 128
+packets spans many frames. Kept inside its frame, a repair has only that
+frame's losses to solve, so the frame completes as long as it lost no more
+packets than it has repairs. An earlier frame that is still
+incomplete is not FEC's job: a late base frame is recovered by the NACK
+(`docs/fec-nack.md`), a late enhance frame is skipped.
+
+The rule has no config key: it applies to every declared frame
+unconditionally. Undeclared streams repair over their configured window, across
+flushes. The repair header carries `seq` and `window_len`, so the decoder needs
+no knowledge of the rule. Because the reach varies per frame, the GS gap
+timeout sizes its wait from `SwDecoder::repair_window_recent` (the largest
+reach of the last one to two seconds), not from the session's high-water mark,
+which one big frame would otherwise raise for good.
 
 Measurements: `docs/findings/2026-11-08-frame-tail-repairs.md`.
 
@@ -373,8 +361,7 @@ their variance into jitter. Knobs, in order of proven usefulness:
 ## 6. Probe stream air share
 
 The always-on probe stream (`docs/link-adaptation.md` "Probe stream")
-adds one video-body-sized SBI body (1405 B at the default geometry,
-`13 + bpb·(16 + symbol_size)` with bpb 4, symbol 332) after **every**
+adds one packet of the largest video size (1405 B) after **every**
 video AU that went on air, base or enh — 60 bodies/s at 60 fps — at the
 MCS of rung `current + link.probe.rung_offset`, capped at the top rung
 (`drone/src/probe_source.h`, `LadderController::probe_rung()`).
@@ -392,11 +379,17 @@ the cost is zero.
   never the nominal rate alone. The config is one 8-entry per-MCS table
   per width (`docs/bw40.md`); absent = all ones = nominal.
   `encoder.airtime_budget` is therefore a fraction of measured capacity.
-  Real time-occupancy ≈ budget × ~1.16 (SBI/fragment framing ~1.09-1.14
-  plus probe and MSP, none of them in the formula), so the default 0.65 ≈
-  75 % of the air at every rung. The gap between a bench table (no GS
+  Real time-occupancy ≈ budget × ~1.16 (header and fragment framing ~1.09-1.14
+  plus probe and MSP, none of them in the formula), so the default 0.65 aims
+  at about 75 % of the air at every rung. The gap between a bench table (no GS
   uplink) and the flight-fitted value is the RCF/telemetry slot share; it
   sits inside that ~1.16, not in the table.
+- **Small frames take more.** The repair count is rounded up per frame, and
+  the formula does not count that. The excess grows as frames get smaller (low
+  rate, high fps). Video alone at 20 MHz MCS 0 is about 69 / 70 / 78 % of
+  delivered capacity at 60 / 90 / 120 fps; from MCS 1 up, and at 40 MHz, it is
+  70-72 %. These are computed (overheads 0.5 / 0.25, base 60 % of the bytes,
+  frame sizes ±10 %), not measured on air.
 - **The tables are measured per unit.** `maburcal`'s capacity sweep
   (`docs/calibration.md`) saturates the air at each (MCS, width) for 2 s
   with production-sized frames, the production power and the production

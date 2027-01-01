@@ -62,7 +62,7 @@ constexpr uint16_t RC_MAGIC = 0x5243;  // "RC"
 // vtx_nonce + flags and Telem flags bit1. Flag day.
 // Bumped 14 -> 15: T_NACK's final layout (GS->drone selective-repeat
 // request, counter + sid + repeat flag + up to kMaxNackEntries runs)
-// replaces the spike's wire; Telem gains nack_rx/retx_syms/retx_refused.
+// replaces its first draft; Telem gains nack_rx/retx_syms/retx_refused.
 // Bumped 15 -> 16: RCF gains snr_off (phase lock: the GS's sensor-rate
 // steering offset, level-triggered in every RCF).
 // Bumped 16 -> 17: T_MAV (MAVLink tunnel, both directions) and CAP_MAVLINK.
@@ -76,9 +76,14 @@ constexpr uint16_t RC_MAGIC = 0x5243;  // "RC"
 // Bumped 19 -> 20: the calibration lane measures walls on the drone (a Wall
 // sweep, its walls in SWEEP_DONE) and lost the power and verify sweeps and
 // the walls half of APPLY.
+// Bumped 20 -> 21: the SBI body is gone. A video, OSD or probe packet is one
+// 21-byte header and one FEC symbol (sw_wire.h): the header gained the three
+// latency stamps, the stream id with its re-send bit, and the frame fields
+// (kFlagFrame: frame number, index, source and repair counts); its magic
+// changed and the per-block checksum went. Telem gains igi_floor.
 // Peers of different versions exchange only the frozen frames: no RCF,
 // Telem or video is understood across versions.
-constexpr uint8_t RC_VERSION = 20;
+constexpr uint8_t RC_VERSION = 21;
 
 // RCF probe_profile sentinel: the drone runs no probe stream.
 constexpr uint8_t kNoProbeProfile = 0xFF;
@@ -296,6 +301,11 @@ struct Telem {
   // The drone's CAP_* bits and live radio width, every period.
   uint16_t chip_caps = 0;
   uint8_t width = 0;
+
+  // The 40 MHz IGI floor the drone's radio holds now, raw register value:
+  // the image's start, or the level the IGI floor watchdog raised it to.
+  // A higher floor makes the drone hear a weak uplink less well.
+  uint8_t igi_floor = 0;
 };
 
 // Calibration indices: relative to the chip's own per-channel TXAGC anchor,

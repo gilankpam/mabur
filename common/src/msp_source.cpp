@@ -1,5 +1,5 @@
 #include "mabur/msp_source.h"
-#include "mabur/sw_wire.h"  // sw::kSwHeaderLen
+#include "mabur/sw_wire.h"
 
 namespace mabur {
 namespace {
@@ -8,6 +8,7 @@ SwConfig make_sw_cfg(const MspSourceCfg& c) {
   s.symbol_size = c.symbol_size;
   s.window = c.window;
   s.overhead = c.overhead;
+  s.sid = kMspStreamId;
   return s;
 }
 }  // namespace
@@ -15,11 +16,7 @@ SwConfig make_sw_cfg(const MspSourceCfg& c) {
 MspSource::MspSource(const MspSourceCfg& cfg, EmitFn emit, uint32_t initial_seq)
     : cfg_(cfg),
       emit_(std::move(emit)),
-      enc_(make_sw_cfg(cfg), initial_seq),
-      // One SW envelope per SBI body: block_payload = symbol_size + header,
-      // blocks_per_body = 1 (each frame carries one symbol -> source and repair
-      // ride separate air frames).
-      packer_(cfg.symbol_size + static_cast<int>(sw::kSwHeaderLen), 1, kMspStreamId) {}
+      enc_(make_sw_cfg(cfg), initial_seq) {}
 
 void MspSource::on_serial_bytes(const uint8_t* p, size_t n, uint64_t now_ms) {
   for (auto& m : parser_.feed(p, n)) {
@@ -48,15 +45,12 @@ void MspSource::forward_snapshot(uint64_t) {
   if (trunc) ++truncated_;
   if (snap.empty()) return;
 
-  auto emit_env = [&](const std::vector<uint8_t>& env) {
-    for (auto& body : packer_.add(env.data(), env.size())) emit_(body.data(), body.size());
-  };
+  auto emit_env = [&](const std::vector<uint8_t>& env) { emit_(env.data(), env.size()); };
 
   // One packet == one snapshot == one symbol (atomic, order-independent).
   for (auto& env : enc_.add_packet(snap.data(), snap.size())) emit_env(env);
   // Seal the partial symbol and emit its tail repair.
   for (auto& env : enc_.flush()) emit_env(env);
-  for (auto& body : packer_.flush()) emit_(body.data(), body.size());
 
   ++snapshots_sent_;
 }

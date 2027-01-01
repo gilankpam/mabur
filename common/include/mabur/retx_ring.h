@@ -32,11 +32,11 @@ class RetxRing {
   // get() below) plus three atomic stores (state_[i]=1, seq_[i]=seq,
   // state_[i]=2). No allocation, no lock.
   void put(uint32_t seq, const uint8_t* env, size_t len) {
-    if (len != env_len_) return;
+    if (len > env_len_) return;   // a short envelope carries its own length in its header
     const size_t i = seq & (slots_ - 1);
     state_[i].store(1, std::memory_order_relaxed);          // writing
     std::atomic_thread_fence(std::memory_order_release);
-    std::memcpy(&data_[i * env_len_], env, env_len_);
+    std::memcpy(&data_[i * env_len_], env, len);
     // Release, not relaxed: pairs with the acquire
     // seq_ load in get()'s first gate -- see the comment there.
     seq_[i].store(seq, std::memory_order_release);

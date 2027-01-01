@@ -56,27 +56,6 @@ RealMode::RealMode(const Config& cfg, uint8_t start_ch, const std::string& cfg_p
       cfg_path(cfg_path),
       igi_params(igi),
       rtl_device(dev),
-      // Capacity 6 frames per sender: enough to keep every sender's next ≤3-
-      // frame URB staged while it blocks in the current one, small enough that
-      // backlog still lands in TxQueue (whose drop-oldest policy is the
-      // FEC-recoverable erasure path).
-      tx_pool(
-        [dev = rtl_device, this](
-            const std::vector<std::vector<uint8_t>>& b) {
-          std::vector<TxPacketView> v(b.size());
-          for (size_t i = 0; i < b.size(); ++i) v[i] = {b[i].data(), b[i].size()};
-          await_retune_gate(&retune_waiting);
-          std::shared_lock<std::shared_mutex> sg(tx_gate);
-          // A frame queued before a wall measurement began (a capacity
-          // blast's tail) must not air inside its cross-path session.
-          if (radio_quiet.load(std::memory_order_acquire)) return size_t{0};
-          const int slot = send_timer.begin(now_steady_us());
-          const size_t sent = dev->send_packets(v.data(), v.size());
-          send_timer.end(slot, now_steady_us());
-          return sent;
-        },
-        cfg.radio.tx_threads,
-        static_cast<size_t>(cfg.radio.tx_threads) * 6),
       tx(dev_sink),
       // VTX onboard recorder. Constructed before the agent (which reaches it
       // through actuator.recorder) and before venc boots (venc_record_configure
@@ -84,7 +63,7 @@ RealMode::RealMode(const Config& cfg, uint8_t start_ch, const std::string& cfg_p
       vtx_rec(cfg.record, rec_channel, cfg.venc.core.width, cfg.venc.core.height),
       agent(cfg, wire_sink_and_actuator(), &ov_override, start_ch),
       retx(mabur::RetxRing::slots_for(cfg.encoder.bitrate_max_kbps, cfg.nack.ring_ms,
-                                      cfg.fec.symbol_size[0]),
+                                      cfg.fec.symbol_size()),
            retx_env_len),
       applier(cfg_path, cfg, make_apply_hooks(), [](const std::string& line) {
         std::fprintf(stderr, "maburd config: %s\n", line.c_str());
@@ -116,7 +95,6 @@ RealActuator& RealMode::wire_sink_and_actuator() {
   dev_sink.gate_waiting = &retune_waiting;
   dev_sink.quiet = &radio_quiet;
   dev_sink.timer = &send_timer;
-  if (cfg.radio.tx_threads > 1) dev_sink.pool = &tx_pool;
   actuator.tx = &tx;
   actuator.sink = &dev_sink;
   actuator.shared_op = &shared_op;
@@ -543,6 +521,11 @@ int run_real_mode(const Config& cfg, uint8_t start_ch, const std::string& cfg_pa
   // Zerocopy RX went deaf intermittently on an xhci host; the heap path has
   // not.
   dev_cfg.tx.no_cancel_multipkt = true;
+  // Two video transfers pending: the host controller hands the chip the next
+  // one while the sender thread is still waiting for the CPU, so a late
+  // wake-up no longer leaves the air idle. The backlog then waits in the
+  // chip's queue, which the IGI floor watchdog judges with that in mind.
+  dev_cfg.tx.data_inflight = 2;
   dev_cfg.usb.rx_zerocopy = false;
 
   WiFiDriver wifi_driver{logger};
@@ -836,7 +819,6 @@ int run_real_mode(const Config& cfg, uint8_t start_ch, const std::string& cfg_pa
   if (igi_wd_thread.joinable()) igi_wd_thread.join();
   m.stop_msp();
   if (mav_thread.joinable()) mav_thread.join();
-  m.tx_pool.stop();  // drain + join senders before device teardown
 
   m.vtx_rec.shutdown();   // close the file before the record channel is torn down
 #ifdef MABUR_HAVE_VENC

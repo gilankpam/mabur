@@ -22,7 +22,6 @@
 #include "radio_tx.h"
 #include "send_timer.h"
 #include "threads.h"
-#include "usb_tx_pool.h"
 #include "mabur/msp_source.h"
 
 #include "IRtlRadio.h"
@@ -40,13 +39,15 @@ using namespace mabur;
 // arriving readers. The one writer is RealActuator::retune, which runs on the
 // AGENT thread -- a starved writer there stalls the whole tick (RCF drain,
 // telemetry, the ladder), so the retune must not be allowed to queue behind
-// an unbounded reader stream. Every shared-taker spins on this flag first, so
+// an unbounded reader stream. Every shared-taker waits on this flag first, so
 // once retune raises it no NEW reader enters and the writer gets in after at
-// most the readers already inside. The spin is yield-only and the window is
-// the ~7 ms of a single FastRetune, once per channel move.
+// most the readers already inside. The wait sleeps, never yields: the TX
+// writer outranks the retuning thread on the core they share, and spinning
+// would take the time that thread needs to finish and lower the flag.
 inline void await_retune_gate(const std::atomic<bool>* waiting) {
   if (!waiting) return;
-  while (waiting->load(std::memory_order_acquire)) std::this_thread::yield();
+  while (waiting->load(std::memory_order_acquire))
+    std::this_thread::sleep_for(std::chrono::microseconds(200));
 }
 
 // Wraps IRtlRadio::send_packet with a mutex — shared between the hot
@@ -65,13 +66,6 @@ struct DevourerSink : mabur::FrameSink {
   // sends made DLFW fail after ~3 frames.
   std::atomic<bool>* ready = nullptr;
 
-  // Parallel USB sender pool (radio.tx_threads > 1): send_many submits
-  // frames here and returns immediately; N pool threads each block in
-  // their own sync bulk transfer, keeping ~N URBs in flight (the chip
-  // flow-controls sync URB acceptance — one blocking sender caps air at
-  // ~26 Mbps regardless of MCS). Null = direct synchronous path.
-  mabur::UsbTxPool* pool = nullptr;
-
   // Shared/exclusive gate against RealActuator::retune's FastRetune
   // (devourer threading contract: a control-plane call must not overlap a
   // bulk-OUT from any sender thread). Every USB sender here takes it
@@ -82,10 +76,8 @@ struct DevourerSink : mabur::FrameSink {
   std::atomic<bool>* gate_waiting = nullptr;
   // RealMode::radio_quiet: while it is up every send is dropped. Read under
   // the gate, so a send cannot slip past the exclusive hold that raises it.
-  // The pool's own send (RealMode's tx_pool) makes the same check under the
-  // gate, for frames already queued to its workers when the flag went up.
   std::atomic<bool>* quiet = nullptr;
-  // Times the direct-path video sends for the IGI floor watchdog (null in
+  // Times the video sends for the IGI floor watchdog (null in
   // dry-run). Control sends are not timed.
   mabur::SendTimer* timer = nullptr;
 
@@ -101,27 +93,9 @@ struct DevourerSink : mabur::FrameSink {
 
   // Batch path: devourer's send_packets packs consecutive frames into
   // shared bulk-OUT URBs when tx.usb_agg_max > 0 (one transfer per batch
-  // instead of one per frame). Same ready-gate as send(). With a pool,
-  // "accepted" means queued to the senders (frames are copied; real air
-  // failures surface via GetTxStats + the pool's own counters).
+  // instead of one per frame). Same ready-gate as send().
   size_t send_many(const View* frames, size_t n) override {
     if (ready && !ready->load(std::memory_order_acquire)) return 0;
-    if (pool) {
-      // Grouped enqueue: the whole batch lands under one pool lock with one
-      // worker wakeup per 3 frames, so a feed_batch group becomes full
-      // 3-descriptor URBs instead of splitting 1+1+1 across idle workers.
-      size_t ok = 0;
-      mabur::UsbTxPool::Frame g[16];
-      while (ok < n) {
-        const size_t k = std::min(n - ok, sizeof g / sizeof g[0]);
-        for (size_t i = 0; i < k; ++i)
-          g[i] = {frames[ok + i].data, frames[ok + i].len};
-        const size_t accepted = pool->submit_many(g, k);
-        ok += accepted;
-        if (accepted < k) break;  // stopped
-      }
-      return ok;
-    }
     std::vector<TxPacketView> v(n);
     for (size_t i = 0; i < n; ++i) v[i] = {frames[i].data, frames[i].len};
     await_retune_gate(gate_waiting);

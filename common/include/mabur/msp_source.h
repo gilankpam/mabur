@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <functional>
 #include "mabur/msp_dp.h"
-#include "mabur/sbi.h"
 #include "mabur/sw_encoder.h"
 
 namespace mabur {
@@ -17,9 +16,9 @@ struct MspSourceCfg {
 
 // Drone-side MSP OSD source: parses the FC MSP DisplayPort byte stream,
 // maintains a screen buffer, and at most update_rate_hz forwards a full-screen
-// keyframe snapshot as SBI-framed sliding-window-FEC bodies (stream_id =
-// kMspStreamId). Each emitted body is one air frame (blocks_per_body = 1, so a
-// source and its repair land in separate frames for erasure diversity); inject
+// keyframe snapshot as sliding-window-FEC packets (stream_id =
+// kMspStreamId). Each emitted body is one air frame, so a source and its
+// repair land in separate frames (erasure diversity); inject
 // at the robust control modulation. Single-threaded (the serial thread).
 class MspSource {
  public:
@@ -55,7 +54,6 @@ class MspSource {
   MspParser parser_;
   MspScreen screen_;
   SwEncoder enc_;
-  SbiPacker packer_;
   uint64_t last_forward_ms_ = 0;
   bool have_forwarded_ = false;
   uint64_t snapshots_sent_ = 0, snapshots_gated_ = 0, truncated_ = 0;

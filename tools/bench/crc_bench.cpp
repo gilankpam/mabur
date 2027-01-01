@@ -1,6 +1,6 @@
 // CRC-16/CCITT-FALSE microbench: the production mabur::crc16_ccitt against a
-// bit-serial reference, over the FEC envelope size the drone's hot thread
-// CRCs ~200 times per frame (docs/findings/2026-09-21-bitrate-ceiling.md).
+// bit-serial reference, over one FEC block; the default size is that of 4
+// blocks per packet (docs/findings/2026-09-21-bitrate-ceiling.md).
 // Prints ns/byte and the per-frame cost at a given air-bytes-per-frame
 // figure.
 //

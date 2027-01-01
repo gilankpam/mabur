@@ -74,14 +74,6 @@ TEST(load_config_missing_file_throws) {
   CHECK(msg.find("config:") == 0);
 }
 
-TEST(load_config_out_of_range_field_throws_naming_field) {
-  auto path = write_temp_toml("[fec]\nwindow = 9999\n");
-  std::string msg = what_of([&] { (void)load_config(path.string()); });
-  CHECK(!msg.empty());
-  CHECK(msg.find("fec.window") != std::string::npos);
-  std::filesystem::remove(path);
-}
-
 TEST(load_config_unknown_top_level_key_throws_naming_it) {
   auto path = write_temp_toml("typo = 1\n");
   std::string msg = what_of([&] { (void)load_config(path.string()); });
@@ -95,15 +87,6 @@ TEST(load_config_unknown_nested_key_throws_naming_it) {
   std::string msg = what_of([&] { (void)load_config(path.string()); });
   CHECK(!msg.empty());
   CHECK(msg.find("fec.kx") != std::string::npos);
-  std::filesystem::remove(path);
-}
-
-TEST(load_config_type_mismatch_fec_window_string_throws_runtime_error_with_dotted_path) {
-  auto path = write_temp_toml("[fec]\nwindow = \"wide\"\n");
-  std::string msg = what_of([&] { (void)load_config(path.string()); });
-  CHECK(!msg.empty());
-  CHECK(msg.find("fec.window") != std::string::npos);
-  CHECK(msg.find("wrong type") != std::string::npos);
   std::filesystem::remove(path);
 }
 
@@ -590,32 +573,32 @@ TEST(uep_layers_overhead_is_literal_base_overhead) {
   auto layers = cfg.uep_layers();
   CHECK(layers[0].fec.overhead == cfg.fec.base_overhead);
   CHECK(layers[1].fec.overhead == cfg.fec.base_overhead);
-  CHECK(layers[0].fec.window == cfg.fec.window);
-  CHECK(layers[0].fec.symbol_size == cfg.fec.symbol_size[0]);
-  CHECK(layers[0].blocks_per_body == cfg.fec.blocks_per_body[0]);
-  CHECK(layers[1].blocks_per_body == cfg.fec.blocks_per_body[1]);
 }
 
-TEST(fec_symbol_size_scalar_fans_out) {
-  // 164 keeps every layer's body (bpb*(hdr+symbol_size)) within
-  // kMaxBodyBytes at the default blocks_per_body {4,8}: 8*(14+164)=1424 <
-  // 3760.
-  auto path = write_temp_toml("[fec]\nsymbol_size = 164\n");
-  Config cfg = load_config(path.string());
-  for (int s = 0; s < 2; ++s) CHECK(cfg.fec.symbol_size[s] == 164);
+TEST(fec_symbol_is_the_video_symbol_on_both_layers) {
+  auto path = write_temp_toml("[fec]\n");
+  const Config cfg = load_config(path.string());
+  CHECK(cfg.fec.symbol_size() == kVideoSymbolSize);
+  for (const auto& layer : cfg.uep_layers()) {
+    CHECK(layer.fec.symbol_size == kVideoSymbolSize);
+    CHECK(layer.fec.window == 128);
+  }
   std::filesystem::remove(path);
 }
 
-TEST(fec_symbol_size_array_per_layer) {
-  auto path = write_temp_toml(
-      "[fec]\nsymbol_size = [164, 1312]\nblocks_per_body = [4, 1]\n");
-  Config cfg = load_config(path.string());
-  CHECK(cfg.fec.symbol_size[0] == 164);
-  CHECK(cfg.fec.symbol_size[1] == 1312);
-  auto layers = cfg.uep_layers();
-  CHECK(layers[0].fec.symbol_size == 164);
-  CHECK(layers[1].fec.symbol_size == 1312);
-  std::filesystem::remove(path);
+TEST(removed_fec_keys_are_refused_by_name) {
+  const struct { const char* line; const char* key; } cases[] = {
+      {"symbol_size = 332", "fec.symbol_size: unknown key"},
+      {"window = 64", "fec.window: unknown key"},
+      {"blocks_per_body = [4, 4]", "fec.blocks_per_body: unknown key"},
+      {"blocks_per_packet = 1", "fec.blocks_per_packet: unknown key"},
+  };
+  for (const auto& c : cases) {
+    auto path = write_temp_toml(std::string("[fec]\n") + c.line + "\n");
+    const std::string msg = what_of([&] { (void)load_config(path.string()); });
+    CHECK(msg.find(c.key) != std::string::npos);
+    std::filesystem::remove(path);
+  }
 }
 
 TEST(fec_feed_batch_parses_and_defaults_to_one) {
@@ -633,91 +616,6 @@ TEST(fec_feed_batch_out_of_range_throws_naming_field) {
   CHECK(!msg.empty());
   CHECK(msg.find("fec.feed_batch") != std::string::npos);
   std::filesystem::remove(path);
-}
-
-TEST(fec_symbol_size_rejects_wrong_len_array) {
-  auto path = write_temp_toml("[fec]\nsymbol_size = [164, 1312, 164]\n");
-  bool threw = false;
-  try {
-    (void)load_config(path.string());
-  } catch (const std::runtime_error&) {
-    threw = true;
-  }
-  CHECK(threw);
-  std::filesystem::remove(path);
-}
-
-TEST(fec_body_cap_is_the_ht_mpdu_limit) {
-  // The old 2900 B cap was an empirical envelope from the symbol-size
-  // sweep, not a chip limit (GS RX packet limit is 12 kB, an HT
-  // MPDU may be 3839 B). Raised to 3760 by the guard's formula so a 9- or
-  // 10-block 332 B body (guard 3132 / 3480, ~3163 / 3513 B on air) loads;
-  // 11 blocks (guard 3828, 3863 B on air > 3839 - 24 - 4) must still fail.
-  {
-    auto path = write_temp_toml(
-        "[fec]\nsymbol_size = 332\nblocks_per_body = [9, 9]\n");
-    Config cfg = load_config(path.string());
-    CHECK(cfg.fec.blocks_per_body[0] == 9);
-    std::filesystem::remove(path);
-  }
-  {
-    auto path = write_temp_toml(
-        "[fec]\nsymbol_size = 332\nblocks_per_body = [10, 10]\n");
-    Config cfg = load_config(path.string());
-    CHECK(cfg.fec.blocks_per_body[1] == 10);
-    std::filesystem::remove(path);
-  }
-  {
-    auto path = write_temp_toml(
-        "[fec]\nsymbol_size = 332\nblocks_per_body = [11, 11]\n");
-    bool threw = false;
-    try {
-      (void)load_config(path.string());
-    } catch (const std::runtime_error&) {
-      threw = true;
-    }
-    CHECK(threw);
-    std::filesystem::remove(path);
-  }
-}
-
-TEST(fec_symbol_size_rejects_oversize_body) {
-  // 1312B symbols at bpb 8 -> 8*(14+1312) = 10608 > kMaxBodyBytes 3760
-  auto path = write_temp_toml(
-      "[fec]\nsymbol_size = 1312\nblocks_per_body = [8, 8]\n");
-  bool threw = false;
-  try {
-    (void)load_config(path.string());
-  } catch (const std::runtime_error&) {
-    threw = true;
-  }
-  CHECK(threw);
-  std::filesystem::remove(path);
-}
-
-TEST(fec_symbol_size_bounds) {
-  {
-    auto path = write_temp_toml("[fec]\nsymbol_size = 16\n");  // <32
-    bool threw = false;
-    try {
-      (void)load_config(path.string());
-    } catch (const std::runtime_error&) {
-      threw = true;
-    }
-    CHECK(threw);
-    std::filesystem::remove(path);
-  }
-  {
-    auto path = write_temp_toml("[fec]\nsymbol_size = 1600\n");  // >1500
-    bool threw = false;
-    try {
-      (void)load_config(path.string());
-    } catch (const std::runtime_error&) {
-      threw = true;
-    }
-    CHECK(threw);
-    std::filesystem::remove(path);
-  }
 }
 
 TEST(msp_defaults_and_parse) {
@@ -1277,18 +1175,18 @@ TEST(air_clock_unknown_key_throws) {
 // ---- TOML config --------------------------------------------------------
 
 TEST(load_config_reports_defaulted_keys) {
-  auto path = write_temp_toml("[fec]\nwindow = 16\n");
+  auto path = write_temp_toml("[fec]\nfeed_batch = 2\n");
   std::vector<std::string> defaulted;
   Config cfg = load_config(path.string(), &defaulted);
-  CHECK(cfg.fec.window == 16);
+  CHECK(cfg.fec.feed_batch == 2);
   // Present keys are not reported; absent known keys are, with their value.
-  bool saw_window = false, saw_flush = false;
+  bool saw_blocks = false, saw_overhead = false;
   for (const std::string& d : defaulted) {
-    if (d.rfind("fec.window", 0) == 0) saw_window = true;
-    if (d == "fec.flush_ms=25") saw_flush = true;
+    if (d.rfind("fec.feed_batch", 0) == 0) saw_blocks = true;
+    if (d == "fec.base_overhead=0.500000") saw_overhead = true;
   }
-  CHECK(!saw_window);
-  CHECK(saw_flush);
+  CHECK(!saw_blocks);
+  CHECK(saw_overhead);
   std::filesystem::remove(path);
 }
 
@@ -1302,9 +1200,9 @@ TEST(load_config_errors_carry_file_and_line) {
 }
 
 TEST(load_config_rejects_float_for_an_int_key) {
-  auto path = write_temp_toml("[fec]\nsymbol_size = 332.0\n");
+  auto path = write_temp_toml("[fec]\nfeed_batch = 2.0\n");
   const std::string msg = what_of([&] { load_config(path.string()); });
-  CHECK(msg.find("fec.symbol_size") != std::string::npos);
+  CHECK(msg.find("fec.feed_batch") != std::string::npos);
   std::filesystem::remove(path);
 }
 
@@ -1760,13 +1658,6 @@ TEST(fec_repairs_with_frame_key_is_rejected) {
   std::filesystem::remove(p);
 }
 
-TEST(fec_window_is_not_raised_any_more) {
-  auto p = write_temp_toml("[fec]\nwindow = 32\n");
-  CHECK(load_config(p.string()).fec.window == 32);
-  std::filesystem::remove(p);
-}
-
-
 // Every value the full bundle sets is a built-in default: a file carrying
 // only the sensor path loads equal.
 TEST(full_bundle_values_are_builtin_defaults) {
@@ -1814,7 +1705,6 @@ TEST(absent_section_reports_each_default_value) {
   auto has = [&](const std::string& d) {
     return std::find(defaulted.begin(), defaulted.end(), d) != defaulted.end();
   };
-  CHECK(has("fec.window=64"));
   CHECK(has("air_clock.shed_ms=25"));
   CHECK(has("encoder.airtime_budget=0.650000"));
   CHECK(has("record.size=1920x1080"));

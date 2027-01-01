@@ -1,9 +1,9 @@
 #pragma once
 #include <array>
-#include <atomic>
 #include <cstdint>
 #include <cstddef>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -46,10 +46,10 @@ class FrameSink {
 //
 // Radiotap headers are prebuilt per layer in set_ladder() — called from the
 // agent thread whenever the ladder changes — and cached in a
-// std::shared_ptr<Cache> that send_body() reads via atomic load. This keeps
+// std::shared_ptr<Cache> that send_body() copies under a mutex. This keeps
 // the hot thread (send_body, ~1350 fps) from ever observing a torn
 // combination of new radiotap bytes paired with a stale (or vice versa)
-// cache generation: one atomic shared_ptr swap in set_ladder() covers the
+// cache generation: one shared_ptr swap in set_ladder() covers the
 // whole table consistently.
 //
 // send_body() itself is NOT thread-safe against concurrent calls from
@@ -65,14 +65,17 @@ class RadioTx {
   explicit RadioTx(FrameSink& sink);
 
   // Rebuilds the radiotap cache: slot 0/1 = the video ladder, slot 2 = the
-  // probe stream's MCS or empty when probe is nullopt.
+  // probe stream's MCS or empty when probe is nullopt, slot 3 = NACK
+  // re-sends: the base layer's rate, each frame a PPDU of its own on the
+  // chip's NORMAL queue, so it passes the video already waiting in the chip.
   void set_ladder(const std::array<rc::LayerTxSpec, 2>& ladder,
                   const std::optional<rc::LayerTxSpec>& probe);
 
   // Builds and sends one frame for `stream_id` mapped to a ladder slot:
   // stream 0→slot0, 1→slot1, kProbeStreamId→slot2 (dropped+counted when
-  // unset), anything else→slot0 (MSP OSD + side-channels ride the robust
-  // base rate). Returns whatever sink.send() returned. The
+  // unset), an id with kRetxMark set→slot3, anything else→slot0 (MSP OSD +
+  // side-channels ride the robust base rate). Returns whatever sink.send()
+  // returned. The
   // sequence counter is consumed (incremented, mod 4096) regardless of the
   // sink's return value, so a ground-station gap detector sees the loss
   // represented as a skipped sequence number.
@@ -93,13 +96,13 @@ class RadioTx {
  private:
   // Per-layer radiotap bytes at that layer's configured bw — everything
   // send_body() needs for one layer, read together from one
-  // atomically-swapped-in snapshot. Empty (default-constructed) until the
+  // swapped-in snapshot. Empty (default-constructed) until the
   // first set_ladder() call.
   struct LayerCache {
     std::vector<uint8_t> radiotap;
   };
   struct Cache {
-    std::array<LayerCache, 3> layers;
+    std::array<LayerCache, 4> layers;
   };
 
   // Builds `radiotap | dot11(seq_) | body` into out, consuming seq_. False
@@ -109,7 +112,12 @@ class RadioTx {
                    size_t len, std::vector<uint8_t>& out);
 
   FrameSink& sink_;
-  std::atomic<std::shared_ptr<Cache>> cache_;
+  std::shared_ptr<Cache> load_cache();
+  // A mutex, not std::atomic<std::shared_ptr>: that one spins on a lock bit,
+  // and the TX writer outranks the thread calling set_ladder() on the core
+  // they share, so it would spin until that thread is let back in.
+  std::mutex cache_mu_;
+  std::shared_ptr<Cache> cache_ = std::make_shared<Cache>();
   uint16_t seq_ = 0;
   uint64_t sent_ = 0;
   uint64_t drops_ = 0;

@@ -1,6 +1,6 @@
 // Encoder-capacity microbench for the maburd hot path: feeds a synthetic
 // 60 fps whole-frame Annex-B stream through UepEncoder (fragment ->
-// sliding-window FEC -> SBI pack, sealed per frame) as fast as the CPU allows
+// per-frame FEC, sealed per frame) as fast as the CPU allows
 // and reports the
 // sustainable single-thread throughput. Built to compare FEC geometries ON
 // the SSC338Q after the per-layer big-symbol config pinned the waybeam ring
@@ -60,23 +60,20 @@ struct Metrics {
 // Feed a `sim_seconds` long, 60 fps stream of whole frames (`ppf` x 1400 B of
 // Annex-B each) through a fresh UepEncoder at the given geometry, flat out.
 // A scalar geometry (all layers identical) may override symbol size, window
-// and blocks_per_body via ss/win/bpb_n; pass 0s for the 164/64/8 default.
+// via ss/win; pass 0s for the 164/64 default. A body is one packet.
 static Metrics run_point(bool perlayer, double ov, int ppf, int sim_seconds,
-                         int ss = 0, int win = 0, int bpb_n = 0) {
+                         int ss = 0, int win = 0) {
   std::array<UepLayerCfg, 2> layers;
   const int s0 = ss ? ss : 164;
   const int w0 = win ? win : 64;
-  const int b0 = bpb_n ? bpb_n : 8;
   const int syms[2] = {perlayer ? 164 : s0, perlayer ? 1312 : s0};
-  const int bpb[2] = {perlayer ? 4 : b0, perlayer ? 1 : b0};
   for (int s = 0; s < 2; ++s) {
     // ov is the literal air overhead now (no uep_layer_overhead ladder
     // scaling): both layers run at exactly the --overhead value passed in.
     layers[static_cast<size_t>(s)].fec =
         SwConfig{syms[s], perlayer ? 64 : w0, ov};
-    layers[static_cast<size_t>(s)].blocks_per_body = bpb[s];
   }
-  UepEncoder uep(layers, 25);
+  UepEncoder uep(layers);
 
   uint64_t now = 1;
   uint64_t air_bytes = 0;
@@ -93,8 +90,6 @@ static Metrics run_point(bool perlayer, double ov, int ppf, int sim_seconds,
       ++frames;
       in_bytes += p.size();
       now += 16;
-      auto polled = uep.poll(now);
-      for (auto& b : polled) air_bytes += b.body.size();
     }
   }
   const auto t1 = std::chrono::steady_clock::now();
@@ -134,7 +129,7 @@ int main(int argc, char** argv) {
 
   if (mode == "sweep") {
     const int sim = argc > 2 ? std::atoi(argv[2]) : 8;
-    std::printf("# gf=%s  geometry=scalar-164 win64 bpb8  sim=%ds/point\n",
+    std::printf("# gf=%s  geometry=scalar-164 win64  sim=%ds/point\n",
                 gf::backend(), sim);
     std::printf("# SUST_air = air1x * speedup = max sustainable on-air Mbps for "
                 "this single thread.\n");
@@ -172,25 +167,25 @@ int main(int argc, char** argv) {
     const double ov = argc > 2 ? std::atof(argv[2]) : 0.5;  // literal (was cmd 0.25)
     const int ppf = argc > 3 ? std::atoi(argv[3]) : 13;
     const int sim = argc > 4 ? std::atoi(argv[4]) : 8;
-    struct Geo { int ss, win, bpb; };
+    struct Geo { int ss, win; };
     std::printf("# gf=%s  symsweep ov=%.3f ppf=%d sim=%ds/point\n\n",
                 gf::backend(), ov, ppf, sim);
     std::printf("## Same protection span (win*ss = 10496 B):\n");
-    std::printf("%5s %4s %4s ", "ss", "win", "bpb");
+    std::printf("%5s %4s ", "ss", "win");
     header();
-    for (Geo g : {Geo{164, 64, 8}, Geo{328, 32, 4}, Geo{656, 16, 2},
-                  Geo{1312, 8, 1}}) {
-      Metrics m = run_point(false, ov, ppf, sim, g.ss, g.win, g.bpb);
-      std::printf("%5d %4d %4d ", g.ss, g.win, g.bpb);
+    for (Geo g : {Geo{164, 64}, Geo{328, 32}, Geo{656, 16},
+                  Geo{1312, 8}}) {
+      Metrics m = run_point(false, ov, ppf, sim, g.ss, g.win);
+      std::printf("%5d %4d ", g.ss, g.win);
       print_row(ov, ppf, m);
     }
     std::printf("\n## Same window rows (w64; span grows with ss):\n");
-    std::printf("%5s %4s %4s ", "ss", "win", "bpb");
+    std::printf("%5s %4s ", "ss", "win");
     header();
-    for (Geo g : {Geo{164, 64, 8}, Geo{328, 64, 4}, Geo{656, 64, 2},
-                  Geo{1312, 64, 1}}) {
-      Metrics m = run_point(false, ov, ppf, sim, g.ss, g.win, g.bpb);
-      std::printf("%5d %4d %4d ", g.ss, g.win, g.bpb);
+    for (Geo g : {Geo{164, 64}, Geo{328, 64}, Geo{656, 64},
+                  Geo{1312, 64}}) {
+      Metrics m = run_point(false, ov, ppf, sim, g.ss, g.win);
+      std::printf("%5d %4d ", g.ss, g.win);
       print_row(ov, ppf, m);
     }
     return 0;

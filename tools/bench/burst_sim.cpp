@@ -1,7 +1,7 @@
 // Host-side burst-loss simulator for the sliding-window UEP pipeline.
 // Real UepEncoder -> body-loss channel -> real UepDecoder, fake clock.
 // Quantifies residual per-layer frame loss vs burst length across
-// symbol_size/bpb/window configs.
+// symbol_size/window configs.
 // 2-stream space since airtime-balance-uep: sid 0 = critical/base,
 // sid 1 = bulk/enhance (the old sid 1..3 bulk streams collapsed to one).
 //
@@ -28,7 +28,6 @@ namespace {
 
 struct LayerSpec {
   std::array<int, 2> sym;
-  std::array<int, 2> bpb;
   int window;
   const char* name;
 };
@@ -41,10 +40,8 @@ struct LayerSpec {
 // value.
 std::array<UepLayerCfg, 2> layers_for(const LayerSpec& sp) {
   std::array<UepLayerCfg, 2> layers{};
-  for (int s = 0; s < 2; ++s) {
+  for (int s = 0; s < 2; ++s)
     layers[(size_t)s].fec = SwConfig{sp.sym[(size_t)s], sp.window, 0.5};
-    layers[(size_t)s].blocks_per_body = sp.bpb[(size_t)s];
-  }
   return layers;
 }
 
@@ -168,7 +165,7 @@ struct SimOut {
 template <typename Loss>
 SimOut run(const std::array<UepLayerCfg, 2>& layers, Loss loss,
            uint64_t dur_ms, int single_layer = -1) {
-  UepEncoder enc(layers, /*flush_ms=*/15);
+  UepEncoder enc(layers);
   UepDecoder dec(layers, /*seq_horizon=*/512);
   SimOut out{};
   UnitAssembler asm_;
@@ -176,24 +173,14 @@ SimOut run(const std::array<UepLayerCfg, 2>& layers, Loss loss,
   uint32_t seq[2] = {0, 0};
   // Traffic shape: whole frames, one per kFrameMs, which is what the frame-shm
   // ingest path actually sends. 18200 B every 16 ms = 9.1 Mbps at 62.5 fps.
-  // Frame SIZE matters to this sim beyond bitrate: add_frame seals the window
-  // at every frame end (one tail repair per frame), so modelling video as many
-  // small units would inflate redundancy far past what the layer's overhead
-  // setting buys — 1200 B units made the bulk stream lossless out to B=80.
+  // Frame SIZE matters to this sim beyond bitrate: a frame is solved from its
+  // own repairs alone, so its size sets the burst it survives.
   const uint64_t kFrameMs = 16;
   const size_t kFrameBytes = 18200;
-  // Frames keep flowing for kCooldownMs past dur_ms but are NOT counted: the
-  // last counted frame needs following traffic for its sliding window to
-  // complete, else it shows as a permanent loss that is an artifact of the sim
-  // ending rather than of the channel (before this, every B >= 5 lost exactly
-  // frame N-1 and nothing else).
-  const uint64_t kCooldownMs = 500;
   // Runs a batch of encoder-produced bodies through the loss channel and the
   // decoder, crediting delivery/latency per reassembled unit. Shared by the
   // live add_frame() path and the idle-timeout poll() path — both carry real
   // traffic subject to the same channel.
-  bool counting = true;
-  uint32_t counted_upto[2] = {0, 0};  // valid once counting == false
   auto sink = [&](std::vector<UepBody>& bodies, uint64_t now) {
     for (auto& b : bodies) {
       ++out.bodies;
@@ -203,7 +190,6 @@ SimOut run(const std::array<UepLayerCfg, 2>& layers, Loss loss,
         int ds;
         uint32_t dq;
         if (unit.empty() || !read_tag(unit, &ds, &dq)) continue;
-        if (!counting && dq >= counted_upto[(size_t)ds]) continue;  // cooldown
         ++out.layer[(size_t)ds].delivered;
         uint64_t lat = now - sent_at[{ds, dq}];
         if (lat > out.layer[(size_t)ds].max_latency_ms)
@@ -216,16 +202,12 @@ SimOut run(const std::array<UepLayerCfg, 2>& layers, Loss loss,
     uint32_t sq;
     read_tag(unit, &st, &sq);
     sent_at[{st, sq}] = now;
-    if (counting) ++out.layer[(size_t)st].sent;
+    ++out.layer[(size_t)st].sent;
     auto bodies = enc.add_frame(st, unit.data(), unit.size(), now);
     sink(bodies, now);
   };
   uint64_t frame_i = 0;
-  for (uint64_t now = 1; now <= dur_ms + kCooldownMs; ++now) {
-    if (counting && now > dur_ms) {
-      for (int s = 0; s < 2; ++s) counted_upto[(size_t)s] = seq[s];
-      counting = false;
-    }
+  for (uint64_t now = 1; now <= dur_ms; ++now) {
     if (now % kFrameMs == 0) {
       // Non-single-layer mode: every frame is bulk (stream 1) except one
       // IDR per second of video on the critical layer (stream 0), replacing
@@ -234,29 +216,6 @@ SimOut run(const std::array<UepLayerCfg, 2>& layers, Loss loss,
       if (single_layer < 0 && frame_i % 60 == 0) st = 0;
       feed(make_unit(st, seq[st]++, kFrameBytes), now);
       ++frame_i;
-    }
-    if (now % 100 == 0) {
-      auto polled = enc.poll(now);
-      sink(polled, now);
-    }
-  }
-  // Drain: flush the encoder. The flush_all()
-  // tail is the encoder's teardown flush, not live traffic the burst/GE
-  // channel is mid-cycle on — running it through loss.drop() re-applies a
-  // channel event that's "due" from the live phase to a one-off drain body,
-  // an artifact of the sim ending rather than a channel loss (confirmed via
-  // instrumentation: the tail body's drop coincided with the periodic
-  // channel's next scheduled kill on every affected config). Deliver it
-  // unconditionally, matching a real deployment where there is no "end".
-  uint64_t now = dur_ms + kCooldownMs;
-  for (auto& b : enc.flush_all()) {
-    ++out.bodies;
-    for (auto& d : dec.add_body(b.body.data(), b.body.size(), now)) {
-      auto unit = asm_.add(d);
-      int ds;
-      uint32_t dq;
-      if (!unit.empty() && read_tag(unit, &ds, &dq))
-        ++out.layer[(size_t)ds].delivered;
     }
   }
   return out;
@@ -271,43 +230,28 @@ int self_check() {
   auto expect = [&](bool ok, const char* what) {
     if (!ok) { std::printf("SELF-CHECK FAIL: %s\n", what); ++failures; }
   };
-  const LayerSpec big{{164, 1312}, {4, 1}, 64, "big"};
-  const LayerSpec cur{{164, 164}, {8, 8}, 64, "cur"};
+  const LayerSpec big{{164, 1312}, 64, "big"};
+  const LayerSpec cur{{164, 164}, 64, "cur"};
   // Gate 1: B=1 -> zero residual loss for both configs (60s).
   for (const LayerSpec* sp : {&big, &cur}) {
     auto o = run(layers_for(*sp), PeriodicBurst{1}, 60000);
     for (int s = 0; s < 2; ++s)
       expect(residual_pct(o.layer[(size_t)s]) == 0.0, "B=1 zero loss");
   }
-  // Gate 2: guarantee-region budget edge, single-layer stream 1 (the bulk
-  // layer — old sid 3 before the 2-stream renumbering, ov 0.50 since the
-  // UEP flatten, was 0.25), sym1312/bpb1/w64.
-  // L <= W*ov/(1+ov) = 64*0.50/1.50 = 21.33 lost SOURCES is a one-sided
-  // sufficiency bound, same as before. The body mix changed with ov: the
-  // emitted-body stream interleaves one repair per 1/ov sources, i.e. the
-  // source fraction of a burst is 1/(1+ov) — at ov=0.25 that was the 0.8
-  // ("SSSSR") this gate used to spell out; at ov=0.50 it is 1/1.5 = 0.667
-  // ("SSRSR"-ish), so a burst of B bodies now kills ~0.667B sources (and
-  // ~0.333B repairs). Converting sources back to bodies divides by that
-  // same fraction, so the (1+ov) terms cancel exactly and the guaranteed
-  // body budget is just W*ov = 64*0.50 = 32 — no longer a coincidence that
-  // the old 12.8/0.8 = 16 matched W*ov = 64*0.25 = 16 too. 32 bodies ≈ 31
-  // at that mix, minus 1 body alignment margin -> every B <= 30 must be
-  // lossless. Recovery beyond the bound (GE suffix-chaining) is allowed,
-  // so the first lossy B may land past it — assert it exists in [31, 51]
-  // (measured edge: B=48 under whole-frame traffic with the flattened
-  // ladder, lossless confirmed through B=47; was B=21 under the pre-flatten
-  // ov=0.25 ladder — see the UEP-flatten commit for that history;
-  // geometry unchanged by the sid 3->1 renumbering, sym1312/bpb1/w64
-  // is exactly the same layer as before).
-  int first_lossy = -1;
-  for (int B = 2; B <= 51; B += 1) {
-    auto o = run(layers_for(big), PeriodicBurst{B}, 60000, /*single_layer=*/1);
-    double r = residual_pct(o.layer[1]);
-    if (B <= 30) expect(r == 0.0, "B<=30 lossless");
-    if (r > 0.0) { first_lossy = B; break; }
-  }
-  expect(first_lossy >= 31 && first_lossy <= 51, "budget edge in [31,51]");
+  // Gate 2: the per-frame budget, single-layer stream 1, sym1312. Each
+  // frame is 14 source bodies followed by its own 7 repairs, and every event
+  // starts at a frame's first body. A frame survives losing fewer sources
+  // than it has repairs (at exactly 7 the random combinations are now and
+  // then not independent), and a frame lost whole costs the next one
+  // nothing: that one still has its own full budget.
+  auto lost = [&](int B) {
+    const auto l = run(layers_for(big), PeriodicBurst{B}, 60000, /*single_layer=*/1).layer[1];
+    return l.sent - l.delivered;
+  };
+  for (int B = 2; B <= 6; ++B) expect(lost(B) == 0, "B<=6 lossless");
+  const uint64_t one_frame = lost(8);
+  expect(one_frame > 0, "B=8 is over the budget");
+  expect(lost(21 + 6) == one_frame, "a burst's next frame solves within its own budget");
   // Gate 3: monotonic-ish degradation for the current config, B in {2,8,16}.
   double prev = -1.0;
   for (int B : {2, 8, 16}) {
@@ -327,13 +271,12 @@ int main(int argc, char** argv) {
   if (argc > 1 && std::string(argv[1]) == "--self-check") return self_check();
 
   const std::vector<LayerSpec> specs = {
-      {{164, 164}, {8, 8}, 64, "deployed-164"},
-      {{164, 164}, {8, 8}, 128, "deployed-164-w128"},
-      {{656, 656}, {4, 4}, 64, "global-656"},
-      {{1312, 1312}, {2, 2}, 64, "global-1312-bpb2"},
-      {{164, 1312}, {4, 1}, 64, "mixed-164/1312"},
-      {{164, 1312}, {4, 2}, 64, "mixed-164/1312-bpb2"},
-      {{164, 656}, {4, 2}, 64, "mixed-164/656"},
+      {{164, 164}, 64, "deployed-164"},
+      {{164, 164}, 128, "deployed-164-w128"},
+      {{656, 656}, 64, "global-656"},
+      {{1312, 1312}, 64, "global-1312"},
+      {{164, 1312}, 64, "mixed-164/1312"},
+      {{164, 656}, 64, "mixed-164/656"},
   };
   const std::array<int, 8> bursts = {1, 2, 4, 8, 12, 16, 24, 32};
 

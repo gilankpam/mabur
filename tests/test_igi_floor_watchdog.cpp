@@ -168,10 +168,26 @@ TEST(queue_backlog_blocks_the_keep) {
   CHECK(is(r.ev[0], E::Raised, 0x24)); CHECK(is(r.ev[1], E::Raised, 0x28));
 }
 
-TEST(one_backlog_tick_makes_the_window_slow) {
+// A sender that keeps the chip fed parks each frame in the chip queue: deep
+// readings while the frame airs, an empty queue before the next one.
+TEST(a_full_queue_in_under_half_the_readings_is_not_slow) {
   Rig r;
-  for (int s = 0; s < 2; ++s) { r.ticks(9, true, kFast, 0); r.ticks(1, true, kFast, 95); }
+  for (int s = 0; s < 60; ++s) { r.ticks(6, true, kFast, 10); r.ticks(4, true, kFast, 99); }
+  CHECK(r.ev.empty());
+}
+
+TEST(a_full_queue_in_half_the_readings_is_slow) {
+  Rig r;
+  for (int s = 0; s < 2; ++s) { r.ticks(5, true, kFast, 20); r.ticks(5, true, kFast, 95); }
   REQUIRE(r.ev.size() == 1); CHECK(is(r.ev[0], E::Raised, 0x24));
+  CHECK(r.ev[0].backlog_pct == 95);
+}
+
+TEST(deep_peaks_over_a_low_middle_keep_the_level) {
+  Rig r; r.secs(2, true, kSlow);
+  r.ticks(3, true, kFast);  // settle
+  for (int s = 0; s < 3; ++s) { r.ticks(6, true, kFast, 30); r.ticks(4, true, kFast, 60); }
+  REQUIRE(r.ev.size() == 2); CHECK(is(r.ev[1], E::Kept, 0x24));
 }
 
 TEST(queue_signal_off_when_pct_zero) {
@@ -208,7 +224,7 @@ TEST(three_clean_windows_keep) {
 
 TEST(murky_after_clean_raises) {
   Rig r; r.secs(2, true, kSlow);
-  r.ticks(23, true, kFast, 0); r.secs(1, true, kFast, 45); r.secs(2, true, kFast, 0);
+  r.ticks(23, true, kFast, 44); r.secs(1, true, kFast, 45); r.secs(2, true, kFast, 0);  // 44 % is clean
   for (const auto& e : r.ev) CHECK(e.event != E::Kept);
   REQUIRE(r.ev.size() == 2);
   CHECK(r.ev[1].event == E::Raised); CHECK(r.ev[1].from == 0x24); CHECK(r.ev[1].level == 0x28);

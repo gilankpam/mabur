@@ -26,7 +26,6 @@
 #include "send_timer.h"
 #include "telemetry.h"
 #include "tx_queue.h"
-#include "usb_tx_pool.h"
 #include "vtx_recorder.h"
 #include "mabur/cal_proto.h"
 #include "mabur/retx_ring.h"
@@ -127,9 +126,8 @@ struct RealMode {
 
   // Exclusive against RealActuator::retune's FastRetune (devourer threading
   // contract: control-plane calls must not overlap a bulk-OUT from any
-  // sender thread). Every USB sender -- DevourerSink::send/
-  // send_many's direct branch, and the UsbTxPool send lambda -- takes
-  // this shared; retune takes it exclusive. Declared ahead of every
+  // sender thread). Every USB sender -- DevourerSink::send and
+  // send_many -- takes this shared; retune takes it exclusive. Declared ahead of every
   // sender that references it.
   std::shared_mutex tx_gate;
   // Writer-priority flag for tx_gate: raised by
@@ -152,12 +150,6 @@ struct RealMode {
   std::atomic<uint8_t> igi_floor_now{igi_params.base};
 
   DevourerSink dev_sink;
-
-  // Capacity 6 frames per sender: enough to keep every sender's next ≤3-
-  // frame URB staged while it blocks in the current one, small enough that
-  // backlog still lands in TxQueue (whose drop-oldest policy is the
-  // FEC-recoverable erasure path).
-  mabur::UsbTxPool tx_pool;
 
   RadioTx tx;
 
@@ -239,7 +231,7 @@ struct RealMode {
   // decodable). With carrier sense ON, foreign + crcfail is what the
   // transmitter deferred to. Software counts on the RX path on purpose: the
   // chip's CCA/FA registers would need a control-plane read under the TX
-  // gate (like a retune), and that stalled the USB TX pool once a second
+  // gate (like a retune), and that stalled the video sends once a second
   // -- 795 TxQueue drops in 20 min, +5 ms air p99 (bench).
   std::atomic<uint64_t> rx_own_frames{0}, rx_foreign_frames{0}, rx_crcfail_frames{0};
   std::atomic<uint64_t> hot_beat{0};
@@ -303,9 +295,9 @@ struct RealMode {
   // handler, bound by install_nack_hook (rx_path.cpp) once txq exists.
   // Sized by [nack].ring_ms of base-layer history at
   // encoder.bitrate_max_kbps; env_len is the sealed base envelope (sw header
-  // + base symbol_size). Counters are per Telem period (exchanged at the 1 Hz
+  // + symbol_size). Counters are per Telem period (exchanged at the 1 Hz
   // build); nack_bad / retx_miss are drone-local only.
-  const size_t retx_env_len = static_cast<size_t>(mabur::sw::kSwHeaderLen) + static_cast<size_t>(cfg.fec.symbol_size[0]);
+  const size_t retx_env_len = static_cast<size_t>(mabur::sw::kSwHeaderLen) + static_cast<size_t>(cfg.fec.symbol_size());
   mabur::RetxRing retx;
   std::function<void(const uint8_t*, size_t)> nack_hook;
   std::atomic<uint64_t> nack_rx{0}, nack_bad{0}, retx_syms{0}, retx_refused{0}, retx_miss{0};

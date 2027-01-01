@@ -158,17 +158,10 @@ int run_dry_run(const Config& cfg, uint8_t start_ch, const std::string& in_path,
   // build, so every route just answers "disabled") -- keeps host/dry-run
   // and real mode on one code path instead of special-casing it out.
   debug_http_start(cfg.venc.debug_port, cfg.venc.core.snapshot_quality);
-  // Deterministic replay output: the async FEC worker is never attached in
-  // dry-run mode (repair emission order would depend on thread timing).
-  UepEncoder uep(cfg.uep_layers(), cfg.fec.flush_ms);
+  UepEncoder uep(cfg.uep_layers());
 
-  // Probe stream: same FEC geometry as the enh layer
-  // (block_payload/bpb), so a probe body is the same wire size as a video
-  // body at that rung.
-  const auto probe_layer = cfg.uep_layers()[1];
-  ProbeSource probe_src(probe_layer.blocks_per_body,
-                        static_cast<int>(mabur::sw::kSwHeaderLen) + probe_layer.fec.symbol_size,
-                        std::random_device{}());
+  // Probe stream: a probe body is the size of a full video packet.
+  ProbeSource probe_src(mabur::kVideoSymbolSize, std::random_device{}());
 
   auto frames = read_frame_file(in_path);
   FramePipeline pipe;
@@ -262,12 +255,6 @@ int run_dry_run(const Config& cfg, uint8_t start_ch, const std::string& in_path,
       }
     }
 
-    auto polled = uep.poll(now);
-    for (auto& b : polled) {
-      tx.send_body(b.stream_id, b.body.data(), b.body.size());
-      ++sent_bodies;
-    }
-
     ++consumed_frames;
 
     // Deliver any RC records due at or before this frame index, then tick
@@ -278,16 +265,9 @@ int run_dry_run(const Config& cfg, uint8_t start_ch, const std::string& in_path,
   }
 
   // EOF: deliver any records left over (duplicate/out-of-order/>=
-  // frames.size() indices), flush every layer, send whatever falls out, then
-  // stop.
+  // frames.size() indices), then stop.
   uint64_t now = now_steady_ms();
   drain_rc_records(now, true);
-  auto flushed = uep.flush_all();
-  for (auto& b : flushed) {
-    tx.send_body(b.stream_id, b.body.data(), b.body.size());
-    ++sent_bodies;
-  }
-
   std::fclose(file_sink.f);
 
   if (!msp_in_path.empty() && !msp_out_path.empty()) {

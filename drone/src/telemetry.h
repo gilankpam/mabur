@@ -71,6 +71,8 @@ struct TelemInputs {
   // The drone's CAP_* bits and live radio width, straight pass-through.
   uint16_t chip_caps = 0;
   uint8_t width = 0;
+  // RealMode::igi_floor_now, straight pass-through.
+  uint8_t igi_floor = 0;
 };
 
 rc::Telem make_telem(uint16_t tlm_seq, const TelemInputs& in);

@@ -14,7 +14,6 @@ TEST(seq_fwd_delta12_wraps) {
 // Feed a clean TX→RX pass and check every counter.
 TEST(rxpipe_clean_pass_counts_everything) {
   FecParams p;
-  p.bpb = 12;
   TxPipeline tx(p);
   RxPipeline rx(p);
   std::vector<std::vector<uint8_t>> bodies;
@@ -112,7 +111,7 @@ TEST(rxpipe_snapshot_delta_clamps_shrinking_mac_lost) {
 TEST(rxpipe_non_bench_stream_ignored) {
   FecParams p;
   RxPipeline rx(p);
-  std::vector<uint8_t> junk(100, 0x55);  // no SBI magic
+  std::vector<uint8_t> junk(100, 0x55);  // no packet magic
   const uint8_t rssi[2] = {50, 50};
   const int8_t snr[2] = {20, 20};
   rx.on_body(junk.data(), junk.size(), 1, true, rssi, snr, 1);
@@ -127,8 +126,7 @@ TEST(rxpipe_non_bench_stream_ignored) {
 TEST(rxpipe_expire_counts_unrecoverable) {
   FecParams p;
   p.window = 8;      // horizon = 4*8 = 32 symbols
-  p.overhead = 0.0;   // no repairs: the dropped body's symbols are unrecoverable
-  p.bpb = 1;          // one envelope per body so dropping one body drops one symbol
+  p.overhead = 0.0;   // no repairs: the dropped body's symbol is unrecoverable
   TxPipeline tx(p);
   RxPipeline rx(p);
   std::vector<std::vector<uint8_t>> bodies;

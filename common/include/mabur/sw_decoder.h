@@ -68,16 +68,13 @@ class SwDecoder {
   // Feeds one received envelope; returns app packets unpacked from every
   // symbol that became known (source first, cascades after). Malformed or
   // config-mismatched envelopes are counted and dropped, never applied.
-  // clean: the carrying body's FCS verdict (ArrivalTracker::on_source);
-  // decode is identical either way, only arr_salvage_only depends on it.
-  // retx: the carrying body is a NACK retransmit (kSbiRetxMark). It fixes
+  // retx: the carrying body is a NACK retransmit (kRetxMark). It fixes
   // the video only: never touches the arrival
   // tracker, counts syms_retx (not delivered, not recovered), and a retx of
   // a seq already known changes nothing.
   std::vector<std::vector<uint8_t>> add_symbol(const uint8_t* env, size_t len,
                                                uint64_t now_ms,
                                                SwBoundary b = SwBoundary::kNone,
-                                               bool clean = true,
                                                bool retx = false);
   // Wire seq of the symbol each packet of the last add_symbol() came from,
   // parallel to its return vector (cascade-recovered packets carry their
@@ -128,7 +125,6 @@ class SwDecoder {
   uint64_t arr_expected_stale() const { return arr_.expected_stale(); }
   uint64_t arr_arrived_stale() const { return arr_.arrived_stale(); }
   uint64_t arr_late() const { return arr_.late(); }
-  uint64_t arr_salvage_only() const { return arr_.salvage_only(); }
   // The ArrivalTracker guard this decoder was constructed with.
   // ArrivalTracker::kDefaultGuard if the constructor's arrival_guard arg was 0.
   uint32_t arrival_guard() const { return arr_guard_; }
@@ -138,8 +134,7 @@ class SwDecoder {
   // first source anchors the seq space. Feeds GapTimeoutPolicy.
   uint64_t newest_seq() const { return have_seq_ ? newest_v_ : 0; }
   // Largest repair window_len observed — the TX sliding window as actually
-  // flown, self-calibrating (the GS config does not know the drone's
-  // fec.window). 0 until the first repair. Sizes the loss episodes.
+  // flown. 0 until the first repair. Sizes the loss episodes.
   int repair_window() const { return repair_window_hwm_; }
   // Largest repair window_len seen in the last one to two seconds. The span
   // changes per frame, so one big frame must not stretch GapTimeoutPolicy's

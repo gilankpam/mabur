@@ -128,11 +128,7 @@ int main(int argc, char** argv) {
                  static_cast<unsigned>(start_ch), use_remembered ? " (remembered)" : "");
   }
 
-  std::fprintf(stderr,
-               "fec: symbol_size=[%d,%d] bpb=[%d,%d] window=%d\n",
-               cfg.fec.symbol_size[0], cfg.fec.symbol_size[1],
-               cfg.fec.blocks_per_body[0], cfg.fec.blocks_per_body[1],
-               cfg.fec.window);
+  std::fprintf(stderr, "fec: symbol_size=%d\n", cfg.fec.symbol_size());
 
   std::fprintf(stderr, "link: key %s (%s)\n",
                mabur::key_fingerprint(cfg.link.key).c_str(), cfg.link.key_source.c_str());

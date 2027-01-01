@@ -58,8 +58,8 @@ struct CalSweepCfg {
   // measuring for -- so the sweep rides whatever the operator has chosen
   // for the link, not a fixed "most robust" choice of its own).
   bool ldpc = true;
-  // Capacity frame body size -- the production A-MPDU payload
-  // (13 + bpb*(16 + symbol_size) from [fec]) -- so a Capacity point
+  // Capacity frame body size -- a full video packet (header + symbol) --
+  // so a Capacity point
   // measures throughput at the size real video frames actually fly at.
   size_t capacity_frame_len = 1405;
 };

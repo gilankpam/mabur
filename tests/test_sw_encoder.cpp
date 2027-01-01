@@ -191,19 +191,6 @@ TEST(default_mode_windows_still_span_frames) {
   CHECK(reaches_back);
 }
 
-// frame_hold_syms: how many of a declared frame's trailing seals hold their
-// repair credit to the frame end.
-TEST(frame_hold_syms_rule) {
-  CHECK(frame_hold_syms(30, 64, 0.25, 4) == 30);   // fits: hold all
-  CHECK(frame_hold_syms(64, 64, 0.25, 4) == 64);   // boundary fits
-  CHECK(frame_hold_syms(65, 64, 0.25, 4) == 16);   // enh tail
-  CHECK(frame_hold_syms(77, 64, 0.5, 4) == 8);     // base tail
-  CHECK(frame_hold_syms(77, 64, 2.0, 4) == 2);     // RENDEZVOUS overhead
-  CHECK(frame_hold_syms(77, 64, 0.0, 4) == 0);     // no repairs at all
-  CHECK(frame_hold_syms(300, 64, 0.05, 4) == 64);  // clamp to window
-  CHECK(frame_hold_syms(10, 8, 0.1, 8) == 8);      // clamp to window < n
-}
-
 TEST(small_frame_holds_all_credit_to_the_frame_end) {
   SwEncoder e(SwConfig{64, 32, 0.25});
   e.begin_frame(8, 8);
@@ -217,13 +204,12 @@ TEST(small_frame_holds_all_credit_to_the_frame_end) {
   }
 }
 
-// A frame exactly as long as the window still fits (frame_hold_syms's
-// n_syms <= window branch), but now count_ clamps to the full window
+// A frame exactly as long as the window still fits, but now count_ clamps to the full window
 // instead of trailing it the way the 8-of-32 case above does: every
 // frame-end repair's window_len is the full 32, not just the frame's size.
 TEST(exact_window_frame_holds_everything) {
   SwEncoder e(SwConfig{64, 32, 0.25});
-  e.begin_frame(32, frame_hold_syms(32, 32, 0.25, 4));  // = 32: fits exactly
+  e.begin_frame(32, 32);                     // fits exactly
   auto a = feed(e, 32);                      // 31 sealed (feed's own doc
                                               // comment): all held, no
                                               // repair yet
@@ -247,7 +233,7 @@ TEST(small_frame_remainder_is_dropped) {
 
 TEST(big_frame_spends_the_front_and_holds_the_tail) {
   SwEncoder e(SwConfig{64, 32, 0.25});
-  e.begin_frame(50, frame_hold_syms(50, 32, 0.25, 4));   // hold 16
+  e.begin_frame(50, 16);                     // hold 16
   auto a = feed(e, 50);                      // seals 1..49
   int front = 0;
   for (auto& env : a) {
@@ -268,7 +254,7 @@ TEST(big_frame_spends_the_front_and_holds_the_tail) {
 
 TEST(window_plus_one_frame_switches_to_the_tail_rule) {
   SwEncoder e(SwConfig{64, 32, 0.25});
-  e.begin_frame(33, frame_hold_syms(33, 32, 0.25, 4));   // hold 16, front 17
+  e.begin_frame(33, 16);                     // hold 16, front 17
   CHECK(count_rep(feed(e, 33)) == 4);        // seals 4,8,12,16
   CHECK(count_rep(e.flush()) == 5);          // 0.25 + 4.0 -> 5
 }
@@ -285,45 +271,28 @@ TEST(declared_count_mismatch_is_tolerated) {
 
 TEST(overhead_zero_frame_emits_no_repairs) {
   SwEncoder e(SwConfig{64, 32, 0.0});
-  e.begin_frame(8, frame_hold_syms(8, 32, 0.0, 4));
+  e.begin_frame(8, 0);
   CHECK(count_rep(feed(e, 8)) == 0);
   CHECK(count_rep(e.flush()) == 0);
 }
 
-TEST(frame_window_rule) {
-  CHECK(frame_window(30, 64) == 64);    // floor: the burst budget stays
-  CHECK(frame_window(32, 64) == 64);    // n + margin == floor
-  CHECK(frame_window(33, 64) == 65);    // first frame to widen
-  CHECK(frame_window(90, 64) == 122);
-  CHECK(frame_window(95, 64) == 127);
-  CHECK(frame_window(96, 64) == 128);   // n + margin == cap
-  CHECK(frame_window(300, 64) == 128);  // past the cap
-  CHECK(frame_window(10, 16) == 42);    // a narrow floor still gets the margin
-  CHECK(frame_window(30, 200) == 200);  // a configured window above the cap wins
-  CHECK(frame_window(300, 200) == 200);
-}
-
-// The span is per frame: the first frame's repairs have only 40 symbols to
-// cover, the next one's reach the declared 72, and the undeclared traffic
-// after them is back on the configured window.
-TEST(declared_window_applies_to_its_frame_only) {
-  SwEncoder e(SwConfig{64, 32, 0.25});
-  e.begin_frame(40, 40, 72);
-  CHECK(count_rep(feed(e, 40)) == 0);
-  auto a = e.flush();
-  CHECK(count_rep(a) == 10);
-  for (auto& env : a) if (hdr(env).repair) { CHECK(hdr(env).window_len == 40); CHECK(hdr(env).seq == 0); }
-
-  e.begin_frame(40, 40, 72);
-  CHECK(count_rep(feed(e, 40)) == 0);
-  auto b = e.flush();
-  CHECK(count_rep(b) == 10);
-  for (auto& env : b) if (hdr(env).repair) { CHECK(hdr(env).window_len == 72); CHECK(hdr(env).seq == 8); }
+// A frame's repairs stop at its first symbol, however wide the configured
+// window is; the undeclared traffic after it reaches back over both frames.
+TEST(a_frame_caps_the_reach_and_undeclared_traffic_does_not) {
+  SwEncoder e(SwConfig{64, 128, 0.25});
+  for (uint32_t first : {0u, 40u}) {
+    e.begin_frame(40, 40);
+    CHECK(count_rep(feed(e, 40)) == 0);
+    auto out = e.flush();
+    CHECK(count_rep(out) == 10);
+    for (auto& env : out)
+      if (hdr(env).repair) { CHECK(hdr(env).window_len == 40); CHECK(hdr(env).seq == first); }
+  }
 
   feed(e, 3);
   auto c = e.flush();
   REQUIRE(count_rep(c) == 1);
-  for (auto& env : c) if (hdr(env).repair) CHECK(hdr(env).window_len == 32);
+  for (auto& env : c) if (hdr(env).repair) CHECK(hdr(env).window_len == 83);
 }
 
 TEST(idle_flush_after_a_frame_adds_nothing) {

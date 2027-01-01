@@ -5,8 +5,7 @@ video transmitter. `maburd` owns the whole drone side in one process: it
 drives the SigmaStar MI encoder pipeline directly (H.265/SVC-T, the venc
 core ported from **waybeam** at `../waybeam_venc` f956a52 and folded in on
 2026-08-29 — waybeam itself is retired), classifies each frame by temporal
-layer, applies per-layer sliding-window UEP FEC with SBI framing (the
-window sealed at every frame boundary), injects the bodies with per-layer
+layer, adds per-layer FEC whose repairs cover one frame each, injects the bodies with per-layer
 modulation/power through **devourer** (RTL8812EU raw-injection driver, used
 as a library), consumes the ground-station adaptive-link feedback (RC/RCF),
 and actuates the encoder knobs (bitrate, ROI QP, IDR) in response — as
@@ -50,7 +49,7 @@ bash tests/integration/run_host_e2e.sh
 
 ## Regenerating test vectors
 
-Golden vectors for FEC/SBI/frag round-trip tests live under `tests/vectors/`
+Golden vectors for FEC/frag round-trip tests live under `tests/vectors/`
 and are generated from `tools/genvectors/gen_vectors.py`:
 
 ```sh

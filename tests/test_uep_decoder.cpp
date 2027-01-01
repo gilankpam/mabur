@@ -6,7 +6,7 @@
 #include "vectors.h"
 #include "mabur/arrival_tracker.h"
 #include "mabur/frame_wire.h"
-#include "mabur/sbi.h"
+#include "mabur/sw_wire.h"
 #include "mabur/sw_wire.h"
 #include "mabur/uep_decoder.h"
 #include "mabur/uep_encoder.h"
@@ -39,24 +39,21 @@ std::vector<uint8_t> make_unit(int stream, uint32_t frame_id, size_t paylen,
   return unit;
 }
 
-std::array<UepLayerCfg, 2> layers_for(int symbol_size, int bpb_base, int window) {
+std::array<UepLayerCfg, 2> layers_for(int symbol_size, int window) {
   std::array<UepLayerCfg, 2> layers{};
-  const int bpb[2] = {bpb_base, bpb_base * 2};
-  for (int s = 0; s < 2; ++s) {
+  for (int s = 0; s < 2; ++s)
     layers[static_cast<size_t>(s)].fec = SwConfig{symbol_size, window, 0.5};
-    layers[static_cast<size_t>(s)].blocks_per_body = bpb[s];
-  }
   return layers;
 }
 
 }  // namespace
 
-// symbol_size=64, blocks_per_body=4 on every stream, per-stream overheads =
+// symbol_size=64 on every stream, per-stream overheads =
 // the flat literal 0.5 (decoder ignores overhead; window is TX-side only).
 static std::array<UepLayerCfg, 2> vec_layers() {
   std::array<UepLayerCfg, 2> L{};
   const double ov[2] = {0.50, 0.50};
-  for (int s = 0; s < 2; ++s) L[s] = UepLayerCfg{SwConfig{64, 128, ov[s]}, 4};
+  for (int s = 0; s < 2; ++s) L[s] = UepLayerCfg{SwConfig{64, 128, ov[s]}};
   return L;
 }
 
@@ -79,7 +76,7 @@ static std::map<int, std::vector<std::string>> fixture_by_stream() {
 // (see test_uep.cpp), so the decoder is exercised against its own encoder's
 // output, same as the drone/GS pairing on air.
 static std::vector<UepBody> encode_fixture_bodies() {
-  UepEncoder enc(vec_layers(), /*flush_ms=*/1'000'000'000ULL);
+  UepEncoder enc(vec_layers());
   std::vector<UepBody> bodies;
   auto frames = fixture_frames();
   for (size_t i = 0; i < frames.size(); ++i) {
@@ -87,7 +84,6 @@ static std::vector<UepBody> encode_fixture_bodies() {
     for (auto& b : enc.add_frame(frames[i].stream_id(), unit.data(), unit.size(), 0))
       bodies.push_back(std::move(b));
   }
-  for (auto& b : enc.flush_all()) bodies.push_back(std::move(b));
   return bodies;
 }
 
@@ -136,7 +132,7 @@ TEST(layer_stats_expose_recovered_arrived) {
   // keeps this test deterministic and independent of the fixture's own
   // TRAIL_R/TRAIL_N mix (which does now include genuine sid-1 material,
   // see tests/fixtures/frame_stream.bin / gen_vectors.py).
-  UepEncoder enc(vec_layers(), /*flush_ms=*/1'000'000'000ULL);
+  UepEncoder enc(vec_layers());
   std::vector<UepBody> bodies;
   auto frames = fixture_frames();
   for (size_t i = 0; i < frames.size(); ++i) {
@@ -144,7 +140,6 @@ TEST(layer_stats_expose_recovered_arrived) {
     for (auto& b : enc.add_frame(1, unit.data(), unit.size(), 0))
       bodies.push_back(std::move(b));
   }
-  for (auto& b : enc.flush_all()) bodies.push_back(std::move(b));
 
   UepDecoder dec(vec_layers());
   std::vector<uint8_t> held;
@@ -159,7 +154,7 @@ TEST(layer_stats_expose_recovered_arrived) {
   CHECK(dec.stats(1).syms_recovered_arrived >= 1);
 }
 
-// DecodedFrag carries the completing body's RX stamp + SBI
+// DecodedFrag carries the completing body's RX stamp + wire
 // durations. Patch a real encoder body's q_ms/enc_us post-hoc (as the drone
 // TX thread does) and feed it with an explicit body_mono_us; every fragment
 // that body's arrival emits must carry those exact values.
@@ -168,7 +163,7 @@ TEST(take_episodes_drains_a_layers_loss_episodes) {
   // it carried never arrive directly, so the layer books one episode
   // (fec.log gauge) whose missing count is recovered + abandoned, and a
   // second drain returns nothing.
-  UepEncoder enc(vec_layers(), /*flush_ms=*/1'000'000'000ULL);
+  UepEncoder enc(vec_layers());
   std::vector<UepBody> bodies;
   auto frames = fixture_frames();
   for (size_t i = 0; i < frames.size(); ++i) {
@@ -176,7 +171,6 @@ TEST(take_episodes_drains_a_layers_loss_episodes) {
     for (auto& b : enc.add_frame(1, unit.data(), unit.size(), 0))
       bodies.push_back(std::move(b));
   }
-  for (auto& b : enc.flush_all()) bodies.push_back(std::move(b));
   UepDecoder dec(vec_layers(), /*seq_horizon=*/16);
   bool dropped = false;
   size_t n1 = 0;
@@ -199,13 +193,13 @@ TEST(take_episodes_drains_a_layers_loss_episodes) {
   CHECK(dec.take_episodes(7).empty());  // bad sid: empty, never UB
 }
 
-TEST(decoded_frag_carries_body_time_and_sbi_durations) {
+TEST(decoded_frag_carries_body_time_and_wire_durations) {
   auto bodies = encode_fixture_bodies();
   REQUIRE(!bodies.empty());
   auto& b = bodies.front();
-  sbi_set_q_ms(b.body.data(), b.body.size(), 33);
-  sbi_set_enc_us(b.body.data(), b.body.size(), 44);
-  sbi_set_air_ms(b.body.data(), b.body.size(), 55);
+  sw::set_q_ms(b.body.data(), b.body.size(), 33);
+  sw::set_enc_us(b.body.data(), b.body.size(), 44);
+  sw::set_air_ms(b.body.data(), b.body.size(), 55);
 
   UepDecoder dec(vec_layers());
   auto frags = dec.add_body(b.body.data(), b.body.size(), /*now_ms=*/0,
@@ -219,65 +213,24 @@ TEST(decoded_frag_carries_body_time_and_sbi_durations) {
   }
 }
 
-TEST(fcs_corrupt_body_zeroes_wire_durations) {
-  // q_ms/enc_us sit OUTSIDE the per-block CRCs, and FCS-corrupt bodies are
-  // processed by design (sub-block salvage) -- so a corrupt body's duration
-  // fields are untrustworthy and must degrade to 0 = unknown. body_mono_us
-  // is the GS's own stamp and stays valid regardless.
+TEST(fcs_corrupt_body_is_counted_and_not_decoded) {
+  // A packet has no checksum of its own: a body the radio flagged is
+  // counted and dropped, whatever its bytes say.
   auto bodies = encode_fixture_bodies();
   REQUIRE(!bodies.empty());
-  auto& b = bodies.front();
-  sbi_set_q_ms(b.body.data(), b.body.size(), 33);
-  sbi_set_enc_us(b.body.data(), b.body.size(), 44);
-  sbi_set_air_ms(b.body.data(), b.body.size(), 55);
-
+  const auto& b = bodies.front();
   UepDecoder dec(vec_layers());
-  auto frags = dec.add_body(b.body.data(), b.body.size(), /*now_ms=*/0,
-                            UepDecoder::kMcsUnknown, /*body_mono_us=*/424242,
-                            /*body_crc_ok=*/false);
-  REQUIRE(!frags.empty());
-  for (auto& f : frags) {
-    CHECK(f.body_mono_us == 424242);
-    CHECK(f.q_ms == 0);
-    CHECK(f.enc_us == 0);
-    CHECK(f.air_ms == 0);
-  }
-}
-
-TEST(fcs_corrupt_body_counts_corrupt_and_salvaged_subblocks) {
-  // Salvage accounting for the flight readout: a body the radio flagged
-  // FCS-corrupt increments bodies_corrupt, and every sub-block of it whose
-  // own CRC16 still passes counts as salvaged. Flip one payload byte inside
-  // the first sub-block: exactly one sub-block fails, the rest survive and
-  // are what the RCR ACRC32|AICV change actually buys.
-  auto bodies = encode_fixture_bodies();
-  REQUIRE(!bodies.empty());
-  auto& b = bodies.front();
-  REQUIRE(b.body.size() > static_cast<size_t>(SBI_HDR_LEN + 8));
-  b.body[static_cast<size_t>(SBI_HDR_LEN + 5)] ^= 0x5A;
-
-  UepDecoder dec(vec_layers());
-  dec.add_body(b.body.data(), b.body.size(), /*now_ms=*/0,
-               UepDecoder::kMcsUnknown, /*body_mono_us=*/0,
-               /*body_crc_ok=*/false);
-  auto st = dec.stats(0);
+  CHECK(dec.add_body(b.body.data(), b.body.size(), /*now_ms=*/0,
+                     UepDecoder::kMcsUnknown, /*body_mono_us=*/0,
+                     /*body_crc_ok=*/false).empty());
+  auto st = dec.stats(b.stream_id);
   CHECK(st.bodies == 1);
   CHECK(st.bodies_corrupt == 1);
-  CHECK(st.subblocks_failed == 1);
-  CHECK(st.subblocks_salvaged >= 1);
-
-  // A clean body contributes to neither counter even when it is the same
-  // damaged bytes: salvage is defined against the radio's FCS verdict.
-  auto bodies2 = encode_fixture_bodies();
-  auto& c = bodies2.front();
-  c.body[static_cast<size_t>(SBI_HDR_LEN + 5)] ^= 0x5A;
-  UepDecoder dec2(vec_layers());
-  dec2.add_body(c.body.data(), c.body.size(), 0, UepDecoder::kMcsUnknown, 0,
-                /*body_crc_ok=*/true);
-  auto st2 = dec2.stats(0);
-  CHECK(st2.bodies_corrupt == 0);
-  CHECK(st2.subblocks_failed == 1);
-  CHECK(st2.subblocks_salvaged == 0);
+  CHECK(st.symbols_in == 0);
+  // The same bytes from a card that heard them clean are decoded.
+  CHECK(!dec.add_body(b.body.data(), b.body.size(), 0, UepDecoder::kMcsUnknown, 0,
+                      /*body_crc_ok=*/true).empty());
+  CHECK(dec.stats(b.stream_id).bodies_corrupt == 1);
 }
 
 // Attribution harness: run frames through UepEncoder -> UepDecoder with a
@@ -295,8 +248,8 @@ struct AttribRun {
 // runs the identical stream with no mark_transition and all-unknown MCS.
 AttribRun run_transition_sim(const std::set<int>& drop_frames, int transition_at,
                              bool use_attrib) {
-  auto layers = layers_for(/*symbol_size=*/64, /*bpb_base=*/1, /*window=*/8);
-  UepEncoder enc(layers, /*flush_ms=*/15);
+  auto layers = layers_for(/*symbol_size=*/64, /*window=*/8);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
   const uint8_t mcs_old = 5, mcs_new = 4;
   std::mt19937 rng(42);
@@ -320,12 +273,6 @@ AttribRun run_transition_sim(const std::set<int>& drop_frames, int transition_at
         r.frag_bytes.push_back(f.frag);
     }
     now += 5;
-    auto flushed = enc.poll(now);
-    for (auto& b : flushed) {
-      if (drop_frames.count(i)) continue;
-      for (auto& f : dec.add_body(b.body.data(), b.body.size(), now, mcs))
-        r.frag_bytes.push_back(f.frag);
-    }
   }
   const auto st = dec.stats(1);
   r.abandoned = st.syms_abandoned;
@@ -362,8 +309,8 @@ TEST(uep_attrib_same_mcs_transition_plain_fallback) {
   // mark_transition to the SAME mcs the stream already runs: boundary must
   // not open (plain highest-seen watermark), pre-transition loss below the
   // snapshot still books stale.
-  auto layers = layers_for(64, 1, 8);
-  UepEncoder enc(layers, 15);
+  auto layers = layers_for(64, 8);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
   std::mt19937 rng(42);
   uint64_t now = 1000;
@@ -373,8 +320,6 @@ TEST(uep_attrib_same_mcs_transition_plain_fallback) {
     for (auto& b : bodies)
       if (!drop) dec.add_body(b.body.data(), b.body.size(), now, mcs);
     now += 5;
-    for (auto& b : enc.poll(now))
-      if (!drop) dec.add_body(b.body.data(), b.body.size(), now, mcs);
   };
   dec.mark_transition(1, 5, now);            // establishes expected mcs 5
   for (int i = 0; i < 40; ++i) feed(i, i >= 35 && i <= 36, 5);
@@ -386,8 +331,8 @@ TEST(uep_attrib_same_mcs_transition_plain_fallback) {
 }
 
 TEST(uep_attrib_expiry_disarms) {
-  auto layers = layers_for(64, 1, 8);
-  UepEncoder enc(layers, 15);
+  auto layers = layers_for(64, 8);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
   std::mt19937 rng(42);
   uint64_t now = 1000;
@@ -403,9 +348,6 @@ TEST(uep_attrib_expiry_disarms) {
       if (!(i >= 40 && i <= 42))
         dec.add_body(b.body.data(), b.body.size(), now, 5);
     now += 5;
-    for (auto& b : enc.poll(now))
-      if (!(i >= 40 && i <= 42))
-        dec.add_body(b.body.data(), b.body.size(), now, 5);
   }
   const auto st = dec.stats(1);
   CHECK(st.syms_abandoned > 0);
@@ -445,8 +387,8 @@ TEST(uep_attrib_current_loss_first_booking_never_suppressed) {
 // exceeds kBoundaryExpiryMs, and force-disarms a fresh boundary at exactly
 // the wrong moment.
 TEST(uep_attrib_expiry_guard_no_underflow) {
-  auto layers = layers_for(64, 1, 8);
-  UepEncoder enc(layers, 15);
+  auto layers = layers_for(64, 8);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
   std::mt19937 rng(42);
   uint64_t now = 500;
@@ -459,7 +401,6 @@ TEST(uep_attrib_expiry_guard_no_underflow) {
     auto bodies = enc.add_frame(1, unit.data(), unit.size(), now);
     for (auto& b : bodies) dec.add_body(b.body.data(), b.body.size(), add_body_ms, mcs);
     now += 5;
-    for (auto& b : enc.poll(now)) dec.add_body(b.body.data(), b.body.size(), add_body_ms, mcs);
   };
   // 1 ms BEFORE the arm stamp (now_ms=1999 < bnd_arm_ms=2000), old MCS ->
   // kPre-classifiable. Must NOT disarm the boundary.
@@ -472,7 +413,7 @@ TEST(uep_attrib_expiry_guard_no_underflow) {
 
 TEST(layer_stats_carry_arrival_counters) {
   std::array<UepLayerCfg, 2> layers{};
-  for (auto& l : layers) { l.fec = SwConfig{64, 8, 0.0}; l.blocks_per_body = 1; }
+  for (auto& l : layers) l.fec = SwConfig{64, 8, 0.0};
   UepDecoder dec(layers);
   const auto s = dec.stats(0);
   CHECK(s.arr_expected == 0);
@@ -492,7 +433,7 @@ TEST(layer_stats_carry_arrival_counters) {
   // arr_arrived tracks arr_expected exactly throughout). Body #5 arrives
   // after the anchor is already set, so its seqs pass the settle line as
   // genuinely-missing while the rest of the fixture plays through.
-  UepEncoder enc(vec_layers(), /*flush_ms=*/1'000'000'000ULL);
+  UepEncoder enc(vec_layers());
   std::vector<UepBody> bodies;
   auto frames = fixture_frames();
   for (size_t i = 0; i < frames.size(); ++i) {
@@ -500,7 +441,6 @@ TEST(layer_stats_carry_arrival_counters) {
     for (auto& b : enc.add_frame(1, unit.data(), unit.size(), 0))
       bodies.push_back(std::move(b));
   }
-  for (auto& b : enc.flush_all()) bodies.push_back(std::move(b));
 
   UepDecoder live(vec_layers());
   std::vector<uint8_t> held;
@@ -543,8 +483,8 @@ TEST(layer_stats_arr_stale_split_follows_transition) {
   // UepDecoder::stats()'s brace-init passed silently (both stale twins sat
   // at 0/0 throughout). Pin them to DIFFERENT values via a real transition,
   // mirroring uep_attrib_same_mcs_transition_plain_fallback's fixture.
-  auto layers = layers_for(64, 1, 8);
-  UepEncoder enc(layers, 15);
+  auto layers = layers_for(64, 8);
+  UepEncoder enc(layers);
   UepDecoder dec(layers);
   std::mt19937 rng(42);
   uint64_t now = 1000;
@@ -554,8 +494,6 @@ TEST(layer_stats_arr_stale_split_follows_transition) {
     for (auto& b : bodies)
       if (!drop) dec.add_body(b.body.data(), b.body.size(), now, mcs);
     now += 5;
-    for (auto& b : enc.poll(now))
-      if (!drop) dec.add_body(b.body.data(), b.body.size(), now, mcs);
   };
   dec.mark_transition(1, 5, now);   // first-ever mark: plain fallback, establishes mcs 5
   // Frames 37/38 dropped just before the cutover (i=40): close enough to
@@ -578,73 +516,10 @@ TEST(layer_stats_arr_stale_split_follows_transition) {
 
 MTEST_MAIN
 
-TEST(salvage_only_books_seqs_no_clean_copy_ever_delivered) {
-  // arr_salvage_only: of the sub-blocks salvaged out of
-  // FCS-corrupt bodies, how many carried a seq that NO clean copy (other
-  // card, retry) ever delivered inside the arrival guard. This is what
-  // salvage actually bought; subblocks_salvaged is only its upper bound.
-  // Only SOURCE survivors can be salvage-only: a salvaged repair symbol is
-  // fed to the window too (it counts in subblocks_salvaged) but carries no
-  // seq of its own for the arrival tracker to book.
-  const int bp = static_cast<int>(mabur::sw::kSwHeaderLen) + vec_layers()[0].fec.symbol_size;
-  const size_t stride = 2 + static_cast<size_t>(bp);
-  auto sources_in = [&](const std::vector<uint8_t>& body) {
-    std::vector<int> idx;
-    const auto r = mabur::sbi_unpack(body.data(), body.size(), bp);
-    for (size_t k = 0; k < r.survivors.size(); ++k) {
-      mabur::sw::SwHeader h;
-      if (mabur::sw::parse_header(r.survivors[k].data(), r.survivors[k].size(), &h) &&
-          !h.repair)
-        idx.push_back(static_cast<int>(k));
-    }
-    return idx;
-  };
-  auto bodies = encode_fixture_bodies();
-  size_t pick = bodies.size();
-  for (size_t i = 0; i < bodies.size(); ++i)
-    if (sources_in(bodies[i].body).size() >= 2) { pick = i; break; }
-  REQUIRE(pick < bodies.size());
-  REQUIRE(bodies.size() > pick + 12);  // long enough after it to settle
-  const auto srcs = sources_in(bodies[pick].body);
-  auto& b = bodies[pick];
-  // Kill the first source sub-block; the other sources of this body survive.
-  b.body[SBI_HDR_LEN + static_cast<size_t>(srcs.front()) * stride + 2 + 5] ^= 0x5A;
-  const uint64_t source_survivors = srcs.size() - 1;
-
-  // Single card: the corrupt body is the only copy. Its surviving sources
-  // settle as salvage-only once the stream runs past the guard.
-  UepDecoder dec(vec_layers());
-  for (size_t i = 0; i < bodies.size(); ++i)
-    dec.add_body(bodies[i].body.data(), bodies[i].body.size(), 0,
-                 UepDecoder::kMcsUnknown, 0, /*body_crc_ok=*/i != pick);
-  auto st = dec.stats(0);
-  REQUIRE(st.arr_expected >= 4);
-  CHECK(st.bodies_corrupt == 1);
-  CHECK(st.subblocks_failed == 1);
-  CHECK(st.subblocks_salvaged >= source_survivors);
-  CHECK(st.arr_salvage_only == source_survivors);
-
-  // Second card delivers the same body clean right after: nothing was
-  // salvage-only, even though the corrupt copy came first.
-  auto bodies2 = encode_fixture_bodies();
-  UepDecoder dec2(vec_layers());
-  for (size_t i = 0; i < bodies2.size(); ++i) {
-    if (i == pick)
-      dec2.add_body(b.body.data(), b.body.size(), 0, UepDecoder::kMcsUnknown, 0,
-                    false);
-    dec2.add_body(bodies2[i].body.data(), bodies2[i].body.size(), 0,
-                  UepDecoder::kMcsUnknown, 0, true);
-  }
-  auto st2 = dec2.stats(0);
-  CHECK(st2.subblocks_salvaged == st.subblocks_salvaged);
-  CHECK(st2.arr_salvage_only == 0);
-}
-
 TEST(arrival_guard_is_plumbed_from_the_constructor) {
-  // tx-windows: link.arrival_guard_syms sizes the
-  // ArrivalTracker guard; 0 keeps the code default.
+  // The argument sizes the ArrivalTracker guard; 0 keeps the code default.
   std::array<UepLayerCfg, 2> layers{};
-  for (auto& l : layers) { l.fec = SwConfig{64, 8, 0.0}; l.blocks_per_body = 1; }
+  for (auto& l : layers) l.fec = SwConfig{64, 8, 0.0};
   UepDecoder d0(layers);
   CHECK(d0.arrival_guard(0) == mabur::ArrivalTracker::kDefaultGuard);
   UepDecoder d64(layers, 0, 64);
@@ -653,22 +528,16 @@ TEST(arrival_guard_is_plumbed_from_the_constructor) {
 
 TEST(uep_decoder_marks_retx_bodies_and_reports_sw_seq) {
   // Encode a few base-layer bodies; re-mark one as a retransmit by setting
-  // the SBI stream_id bit and decode it into a fresh decoder that lacks it.
+  // the stream id bit and decode it into a fresh decoder that lacks it.
   std::array<UepLayerCfg, 2> L{};
-  L[0].fec = SwConfig{64, 8, 0.0}; L[0].blocks_per_body = 1;
-  L[1].fec = SwConfig{64, 8, 0.0}; L[1].blocks_per_body = 1;
-  UepEncoder enc(L, 0);
+  L[0].fec = L[1].fec = SwConfig{64, 8, 0.0};
+  UepEncoder enc(L);
   std::vector<uint8_t> frame(300, 0x5A);
   auto bodies = enc.add_frame(0, frame.data(), frame.size(), 1000);
-  for (auto& b : enc.flush_all()) bodies.push_back(std::move(b));
   std::vector<UepBody> src;
   for (auto& b : bodies) {
-    auto r = sbi_unpack(b.body.data(), b.body.size(),
-                        static_cast<int>(sw::kSwHeaderLen) + 64);
     sw::SwHeader h;
-    if (r.survivors.size() == 1 &&
-        sw::parse_header(r.survivors[0].data(), r.survivors[0].size(), &h) && !h.repair)
-      src.push_back(b);
+    if (sw::verify(b.body.data(), b.body.size(), &h) && !h.repair) src.push_back(b);
   }
   REQUIRE(src.size() >= 3);
   UepDecoder dec(L);
@@ -676,7 +545,7 @@ TEST(uep_decoder_marks_retx_bodies_and_reports_sw_seq) {
     if (i != 1) dec.add_body(src[i].body.data(), src[i].body.size(), 1000);
   CHECK(dec.missing_sources(0, 64).size() == 1);
   auto marked = src[1].body;
-  marked[3] |= kSbiRetxMark;
+  sw::mark_retx(marked.data(), marked.size());
   auto frags = dec.add_body(marked.data(), marked.size(), 1010);
   REQUIRE(frags.size() == 1);
   CHECK(frags[0].stream_id == 0);
@@ -687,20 +556,14 @@ TEST(uep_decoder_marks_retx_bodies_and_reports_sw_seq) {
 
 TEST(uep_retx_body_does_not_close_boundary) {
   std::array<UepLayerCfg, 2> L{};
-  L[0].fec = SwConfig{64, 8, 0.0}; L[0].blocks_per_body = 1;
-  L[1].fec = SwConfig{64, 8, 0.0}; L[1].blocks_per_body = 1;
-  UepEncoder enc(L, 0);
+  L[0].fec = L[1].fec = SwConfig{64, 8, 0.0};
+  UepEncoder enc(L);
   std::vector<uint8_t> frame(300, 0x5A);
   auto bodies = enc.add_frame(0, frame.data(), frame.size(), 1000);
-  for (auto& b : enc.flush_all()) bodies.push_back(std::move(b));
   std::vector<UepBody> src;
   for (auto& b : bodies) {
-    auto r = sbi_unpack(b.body.data(), b.body.size(),
-                        static_cast<int>(sw::kSwHeaderLen) + 64);
     sw::SwHeader h;
-    if (r.survivors.size() == 1 &&
-        sw::parse_header(r.survivors[0].data(), r.survivors[0].size(), &h) && !h.repair)
-      src.push_back(b);
+    if (sw::verify(b.body.data(), b.body.size(), &h) && !h.repair) src.push_back(b);
   }
   REQUIRE(src.size() >= 3);
   UepDecoder dec(L);
@@ -708,7 +571,7 @@ TEST(uep_retx_body_does_not_close_boundary) {
   dec.mark_transition(0, 3, 1000);  // establishes expected mcs 3
   dec.mark_transition(0, 5, 1000);  // real rate change: boundary opens
   auto marked = src[1].body;
-  marked[3] |= kSbiRetxMark;
+  sw::mark_retx(marked.data(), marked.size());
   CHECK(dec.add_body(marked.data(), marked.size(), 1010, 5).size() == 1);
   CHECK(dec.stats(0).syms_retx == 1);
   CHECK(dec.last_boundary_close_ms(0) < 0);  // retx at the new MCS: still open

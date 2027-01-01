@@ -57,14 +57,14 @@ namespace {
 struct NackState {
   NackResponder responder;
   std::vector<std::vector<uint8_t>> push_order;
-  explicit NackState(RealMode& m) : responder(m.retx_env_len, m.cfg.fec.blocks_per_body[0]) {}
+  explicit NackState(RealMode& m) : responder(m.retx_env_len) {}
 };
 
 }  // namespace
 
 // Software NACK answer (NackResponder), RX thread. The hook may touch txq,
 // air_clock and agent because they are thread-safe; the responder's
-// bucket/packer/scratch are RX-thread-only.
+// bucket and scratch are RX-thread-only.
 void install_nack_hook(RealMode& m) {
   auto st = std::make_shared<NackState>(m);
   m.nack_hook = [&m, st](const uint8_t* body, size_t len) {
@@ -86,7 +86,8 @@ void install_nack_hook(RealMode& m) {
     for (auto& b : st->push_order) {
       const uint64_t p_us = now_steady_us();
       const size_t bytes = b.size();
-      m.txq.push_front(UepBody{0, std::move(b), now_ms, p_us, false});
+      // kRetxMark: RadioTx sends it on the chip's NORMAL queue (radio_tx.h).
+      m.txq.push_front(UepBody{kRetxMark, std::move(b), now_ms, p_us, false});
       m.air_clock.book(p_us, bytes, 0);
     }
   };

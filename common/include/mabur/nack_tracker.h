@@ -44,7 +44,6 @@ namespace mabur {
 
 struct NackCfg {
   bool enable = false;
-  int lookback = 256;        // symbols behind newest the erasure view scans (< fec.seq_horizon)
   int repeat_ms = 16;
   int max_tries = 2;         // 0 = observe only
   int min_lead_ms = 12;      // a request whose answer cannot land this long before the deadline is not sent
@@ -61,6 +60,10 @@ struct NackInputs {           // all sid 0
   std::function<double()> util;                                 // ladder util input, sid 0
   double down_util = 0.35;
   uint64_t gap_timeout_ms = 50;
+  // Exact knowledge about a missing seq, when the receiver has it:
+  // 1 = lost and its frame cannot heal (ask now), 0 = not proven lost, or its
+  // frame can still heal (do not ask), -1 = unknown (the settle wait applies).
+  std::function<int(uint32_t)> verdict;
 };
 
 struct NackStats {            // cumulative

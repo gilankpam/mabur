@@ -97,20 +97,15 @@ struct DevicePowerCtl : CalSweep::PowerCtl {
 // when the capacity sweep was accepted -- on the air for the point.
 //
 // blast saturates the air for the dwell through RadioTx::send_bodies, the
-// path video takes, so with radio.tx_threads > 1 every UsbTxPool sender
-// stays busy; batches of three (one URB), each frame with a running stamp
-// seq. blocked_pct is the share of the dwell the writer spent waiting on
-// the device. With the pool that is the pool's own space-wait counter: a
-// submitter blocks only while every sender is inside a device call and
-// the queue behind them is full. Without one (tx_threads 1) it is the time
-// inside send_bodies, which is then the synchronous device call itself.
+// path video takes; batches of three (one URB), each frame with a running
+// stamp seq. blocked_pct is the share of the dwell the writer spent waiting
+// on the device: the time inside send_bodies, the device call itself.
 // RadioTx exposes no device queue depth, and timing the calls against a
 // running median would read a saturated point -- every call blocked for
 // the same time -- as unblocked.
 struct DeviceCapacityCtl : CalSweep::CapacityCtl {
   RadioTx* tx = nullptr;
   IRtlRadio* dev = nullptr;
-  mabur::UsbTxPool* pool = nullptr;  // null when radio.tx_threads == 1
   std::shared_mutex* gate = nullptr;
   std::atomic<bool>* gate_waiting = nullptr;
   AmpduCfg ampdu;
@@ -135,7 +130,6 @@ struct DeviceCapacityCtl : CalSweep::CapacityCtl {
     }
     uint32_t seq = 0;
     uint64_t offered = 0, call_us = 0;
-    const uint64_t wait0 = pool ? pool->space_wait_us() : 0;
     const uint64_t t0 = now_steady_us();
     const uint64_t t_end = t0 + static_cast<uint64_t>(dwell_ms) * 1000;
     uint64_t now = t0;
@@ -154,11 +148,10 @@ struct DeviceCapacityCtl : CalSweep::CapacityCtl {
       call_us += now - c0;
     }
     const uint64_t elapsed = now - t0;
-    const uint64_t blocked = pool ? pool->space_wait_us() - wait0 : call_us;
     BlastResult r;
     r.offered = static_cast<uint32_t>(std::min<uint64_t>(offered, UINT32_MAX));
     r.blocked_pct =
-        elapsed ? static_cast<uint8_t>(std::min<uint64_t>(100, blocked * 100 / elapsed)) : 0;
+        elapsed ? static_cast<uint8_t>(std::min<uint64_t>(100, call_us * 100 / elapsed)) : 0;
     return r;
   }
 };
@@ -175,18 +168,16 @@ struct DeviceCapacityCtl : CalSweep::CapacityCtl {
 // thread), so on_cmd/on_apply/on_abort/pump never run off this thread.
 void tx_writer_loop(RealMode& m) {
   name_thread("mbr-txw");
+  if (two_core_target()) set_self_nice(kTxWriterNice);
   std::vector<UepBody> batch;
   // Calibration flies radio.ldpc as the link flies it now. A RADIO_LDPC
   // set (refused while a run is open) may have moved it since boot, so the
   // engine is rebuilt with the live flag whenever it changes between runs.
-  // Capacity frames are the size of a video body at the configured
-  // geometry: the enhancement layer's, the bulk of video.
+  // Capacity frames are the size of a video body.
   auto make_cal_cfg = [&](bool ldpc) {
     CalSweepCfg c;
     c.ldpc = ldpc;
-    c.capacity_frame_len =
-        13 + static_cast<size_t>(m.cfg.fec.blocks_per_body[1]) *
-                 (16 + static_cast<size_t>(m.cfg.fec.symbol_size[1]));
+    c.capacity_frame_len = mabur::sw::kSwHeaderLen + static_cast<size_t>(m.cfg.fec.symbol_size());
     return c;
   };
   bool cal_ldpc = m.live_ldpc.load(std::memory_order_acquire);
@@ -198,7 +189,6 @@ void tx_writer_loop(RealMode& m) {
   DeviceCapacityCtl cap;
   cap.tx = &m.tx;
   cap.dev = m.rtl_device;
-  cap.pool = m.dev_sink.pool;
   cap.gate = &m.tx_gate;
   cap.gate_waiting = &m.retune_waiting;
   cap.ampdu = m.cfg.ampdu;
@@ -477,12 +467,12 @@ void tx_writer_loop(RealMode& m) {
 
     batch.clear();
     if (m.txq.pop_batch(batch, 3, 5) == 0) continue;
-    // Patch each body's SBI q_ms with its queue wait (see q_wait.h) and fold the worst into the window max.
+    // Patch each body's q_ms with its queue wait (see q_wait.h) and fold the worst into the window max.
     const uint32_t pop_ms = static_cast<uint32_t>(now_steady_ms());
     const uint64_t pop_us = now_steady_us();
     for (auto& b : batch) {
       const uint32_t w = mabur::q_wait_ms(b.enqueued_ms, pop_ms);
-      mabur::sbi_set_q_ms(b.body.data(), b.body.size(), static_cast<uint16_t>(w));
+      mabur::sw::set_q_ms(b.body.data(), b.body.size(), static_cast<uint16_t>(w));
       uint32_t prev = m.txq_wait_max_ms.load(std::memory_order_relaxed);
       while (w > prev && !m.txq_wait_max_ms.compare_exchange_weak(prev, w)) {}
       if (b.pushed_us && pop_us > b.pushed_us) {
