@@ -1,15 +1,14 @@
 # Software NACK: base-layer selective repeat on top of the FEC
 
-Spec: `docs/superpowers/specs/2026-10-05-fec-nack-design.md` (gitignored;
-this page is the committed, as-built record). Spike:
-`docs/findings/2026-10-05-fec-nack-spike.md`; as-built bench gate:
-`docs/findings/2026-10-06-fec-nack-bench.md`. RC_VERSION 16.
+Spike: `docs/findings/2026-10-05-fec-nack-spike.md`; bench gate:
+`docs/findings/2026-10-06-fec-nack-bench.md`.
 
 ## What it is
 
-The GS asks the drone to re-send base-layer (sid 0) FEC **source** symbols
-the sliding-window decoder could not recover, inside the time the GS
-already waits before it truncates a frame. FEC overhead, the rung table and
+The GS asks the drone to re-send base-layer (sid 0) **source** packets of a
+frame the FEC cannot rebuild, inside the time the GS already waits before it
+truncates a frame. One packet is one FEC symbol, so "symbol" below means
+packet. FEC overhead, the rung table and
 the two-card receive diversity are untouched: the NACK only removes the
 truncations and base smears that happen while the ladder is still deciding.
 It is **option A, repair only**: a symbol a retransmit filled still counts
@@ -44,14 +43,13 @@ link-pairing SipHash (`rc::verify_control` finds it at
 `kNackFixedLen + n × 8`) with ctx `{vrx_nonce, vtx_nonce, seq32 = counter}`
 (`docs/link-pairing.md`).
 
-**SBI retransmit mark.** `kSbiRetxMark` = `0x80` in the SBI header's
-`stream_id` byte (`common/include/mabur/sbi.h`). `sbi_peek_stream_id` and
-the per-layer decoder read the low 7 bits (`kSbiStreamIdMask`), so a retx
-body routes as plain sid 0; `sbi_unpack` exposes `retx`, and the decoder's
-accounting and the latency anchor read it. The mark needs no other header
-field and no `SBI_VER` change.
+**Re-send mark.** `kRetxMark` = `0x80` in the packet header's stream-id byte
+(`common/include/mabur/sw_wire.h`, `docs/rc-protocol.md`). `sw::peek_sid` and
+the decoder read the low 7 bits, so a re-sent packet routes as plain sid 0;
+`sw::SwHeader::retx` carries the mark to the decoder's accounting, the loss
+record and the latency anchor.
 
-**Telem** (+6 bytes, `TELEM_LEN` 48 → 54): `u16 nack_rx, retx_syms,
+**Telem**: `u16 nack_rx, retx_syms,
 retx_refused`, per Telem period, saturating:
 
 - `nack_rx` — requests that passed every check (below).
@@ -61,26 +59,60 @@ retx_refused`, per Telem period, saturating:
 - `retx_refused` — symbols the air bucket refused. A refused symbol is
   never queued; nothing waits for tokens.
 
-**RC_VERSION 16** (T_NACK's layout arrived with 15) carries the 54-byte
-Telem; a pair on different RC_VERSIONs has no control link ("Deploy"
-below).
+A pair on different `RC_VERSION`s has no control link ("Deploy" below).
+
+## GS: when a packet is lost
+
+`FrameLedger` ([`gs/src/frame_ledger.h`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/frame_ledger.h)) reads loss from
+the send order. Every video packet carries its frame's number, its index, and
+the frame's source count `n` and repair count `r` (`docs/rc-protocol.md`), and
+the drone sends in that order. A card that delivers a packet has therefore
+passed everything sent before it.
+
+- **Lost packet.** A packet is lost once every card has passed it and none
+  delivered it. A card that lags, is deaf or is off the channel is waited for
+  no longer than the hand-over time, 1 ms (`FrameLedger::kHandOverUs`) after
+  the leading card passed the packet.
+- **Dead frame.** A frame is dead, it cannot heal on its own, once more of its
+  packets are lost and still missing than it has repairs. A packet that
+  arrives after it was called lost stops counting.
+- **The ask.** A dead frame is short by `s` = its lost packets − `r`. The GS
+  asks for `ceil(s × (n + r) / n)` packets, the earliest lost sources, never
+  more than were lost. A re-send crosses the same link at the same rate, so
+  the ask carries the frame's own share of protection.
+- **A frame no card heard at all** is asked for whole, once the start of the
+  next base frame is settled.
+- **A re-sent packet** fills its place and proves nothing about the order.
+
+`link.exact_loss` (default on) puts this record in charge of three things:
+
+1. the request: asked at the next poll once the frame is dead, never while it
+   can still heal;
+2. the skip of a dead enhance frame (`docs/link-adaptation.md` "Loss rules");
+3. the ladder's loss input (same section).
+
+With it off, or with a relay card in the receiver, requests run on the timers
+below alone. A relay card hands its packets over in batches, later than the
+hand-over time, so a receiver with one runs with all four loss rules off
+whatever the settings say (`loss_rules_for`,
+[`gs/src/rx_path.h`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/rx_path.h)).
 
 ## GS: NackTracker
 
 `common/include/mabur/nack_tracker.h` + `common/src/nack_tracker.cpp`; the
 header comment is the contract. Core-thread only, like the decoder it
-reads; [`gs/src/main.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/main.cpp) polls it once per core-loop iteration right after
+reads; `GsCore::tick` ([`gs/src/gs_core.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/gs_core.cpp)) polls it once per core-loop iteration right after
 the radio drain, sid 0 only, and only while `[link.nack] enable`.
 
 **Inputs** (`NackInputs`): the decoder's erasure set
-(`SwDecoder::missing_sources(lookback)`: unknown seqs behind newest, above
-the live floor, ascending; `lookback` is not a setting, it is 64 symbols per
-FEC block in a packet, so 64 at the default); `SwDecoder::source_state(seq)` (Unknown /
+(`SwDecoder::missing_sources`: unknown seqs behind newest, above
+the live floor, ascending; it reaches 64 packets back, not a setting); `SwDecoder::source_state(seq)` (Unknown /
 Direct / Recovered / Retx / BelowFloor); the FrameStream tail view of the
 newest unfinished sid-0 frame (`count`, `max_idx`, `seq_at_max`,
 `last_progress_ms`); the ladder's own demote util (`vrx.ctl().util()`)
-against `link.down_util`; and the per-symbol deadline
-`FrameStream::gap_ms(0)`.
+against `link.down_util`; the per-symbol deadline
+`FrameStream::gap_ms(0)`; and, with `link.exact_loss`, `FrameLedger::verdict`:
+1 = ask now, 0 = do not ask, −1 = no record of that frame.
 
 **Triggers.**
 
@@ -95,7 +127,10 @@ against `link.down_util`; and the per-symbol deadline
   one sid-0 fragment == one source symbol, true by construction today
   (fragments are cut to `max_packet_size − Fragmenter::kHdrLen`).
 
-**Adaptive settle.** A seq is first requested once `now ≥ t0 + settle`.
+**When a seq is first asked.** On a verdict of 1 at once; on 0 not yet; on −1,
+and always without `link.exact_loss`, once `now ≥ t0 + settle`.
+
+**Adaptive settle.**
 `settle` = the maximum natural lateness (how long a never-requested seq
 stayed missing before its own copy arrived) over a sliding 10 s window,
 + 2 ms, clamped to **[4, 24] ms**; seeded at 12 ms until the window holds
@@ -150,7 +185,7 @@ BEACONING after `link_lost_ms` of video silence re-enters SESSION on the
 first video body under that same nonce (`VrxRendezvous::feed_video`, no
 DISC). The counter restarts (`NackTracker::restart_counter`, next NACK is
 counter 1) only when `session_ctx().vtx_nonce` turns non-zero and differs
-from the last one seen (`nack_vtx_seen` in [`gs/src/main.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/main.cpp)) — the same
+from the last one seen (`nack_vtx_seen` in [`gs/src/gs_core.h`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/gs_core.h)) — the same
 point the drone starts its own count over.
 
 **Config** ([`gs/src/config.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/config.cpp), [`gs/bundle/maburgs.default.toml`](https://github.com/gilankpam/mabur-ground/blob/master/gs/bundle/maburgs.default.toml)):
@@ -166,7 +201,7 @@ min_lead_ms = 12     # 1..100; withhold a request this close to the deadline
 ## Drone: ring, handler, bucket
 
 **RetxRing** (`common/include/mabur/retx_ring.h`). Fixed slots of one
-sealed sid-0 envelope each (`kSwHeaderLen` 14 + the symbol size),
+sealed sid-0 packet each (`kSwHeaderLen` 21 + the symbol size),
 indexed by `seq & (slots − 1)`, preallocated at startup. Size
 (`RetxRing::slots_for`):
 
@@ -174,9 +209,10 @@ indexed by `seq & (slots − 1)`, preallocated at startup. Size
 slots = next pow2 ≥ bitrate_max_kbps × 1000/8 × 0.6 × ring_ms/1000 / symbol_size + 1
 ```
 
-At the default `bitrate_max_kbps` 24000, `ring_ms` 150 and one 1376 B block
-per packet (`fec.blocks_per_packet` 1) that is 197 → **256 slots × 1390 B ≈
-356 kB**. The ring is sized once at
+At the default `bitrate_max_kbps` 24000, `ring_ms` 150 and the 1384 B video
+symbol (`kVideoSymbolSize`) that is 196 → **256 slots × 1405 B ≈ 360 kB**. A
+frame's packets may be shorter than a slot; the header's `symbol_size` says
+how much of it to send. The ring is sized once at
 startup from the boot config's `bitrate_max_kbps` and never resized: an
 `ENC_BITRATE_MAX` MAVLink set (`docs/vtx-config-mavlink.md`) changes the live
 bitrate knob `RcAgent` runs against, but not this allocation, so raising
@@ -208,8 +244,8 @@ retx counters; steps 2–3 (bucket refill, ring walk, take, pack) are
 2. The hook counts `nack_rx`; the responder refills the bucket.
 3. For each requested seq the responder does a ring `get` (a miss is tallied
    `retx_miss`, skipped), then bucket `take(cost)` (refused is tallied
-   `retx_refused`, skipped), else tallies `retx_syms` and packs a fresh SBI
-   body with the sid-0 geometry and the retx mark. The hook adds the tally
+   `retx_refused`, skipped), else tallies `retx_syms` and copies the stored
+   packet with the re-send mark set. The hook adds the tally
    to `retx_miss`, `retx_refused` and `retx_syms`.
 4. `TxQueue::push_front` every body (pushed back-to-front, so they leave in
    request order ahead of queued video), each booked on the air clock; with
@@ -221,14 +257,14 @@ retx counters; steps 2–3 (bucket refill, ring walk, take, pack) are
 `nack.burst_ms` (20) of air at the current op's delivered sid-0 rate,
 re-set at every verified NACK (`TokenBucket::depth_for`; growing it only
 raises the ceiling, shrinking it clamps what is held): about 19 symbols at
-mcs0/40, 36 at mcs1/40, 108 at mcs4/40 with the default efficiency
-tables and one block per packet. A fixed symbol depth would be a few ms of air at the top rung and
+mcs0/40, 36 at mcs1/40, 107 at mcs4/40 with the default efficiency
+tables. A fixed symbol depth would be a few ms of air at the top rung and
 tens of ms at the bottom one, refusing most of a demote cascade's requests;
 sizing it in air time keeps the burst equal at every rung. Tokens start
 full at 64 (before the first op is known). Refilled at each verified NACK at
 
 ```
-rate = delivered_mbps(op.ladder[0]) × 1e6/8 / 1390 B × nack.air_pct/100   symbols/s
+rate = delivered_mbps(op.ladder[0]) × 1e6/8 / 1405 B × nack.air_pct/100   symbols/s
 ```
 
 (`delivered_mbps` = PHY rate × the air clock's per-MCS efficiency for the
@@ -263,6 +299,9 @@ burst_ms = 20   # bucket depth, ms of air at the current op; 1..200
   tracker (`filled`, not `wasted`) and count in the episode's `retx`
   (`SwDecoder::ingest`): without the retx the row could not have yielded
   them.
+- **The loss record** counts a re-sent packet as delivered, never as proof of
+  order. With `link.exact_loss` a dead base frame is the ladder's loss whether
+  or not the re-send then saves it (`docs/link-adaptation.md` "Loss rules").
 - **Residual inputs** use `abandoned + syms_retx` on both paths
   ([`gs/src/ladder_residual.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/ladder_residual.cpp), the s3 path in [`gs/src/link_health.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/link_health.cpp)).
   A retx-filled symbol counts as loss even if its direct copy arrives
@@ -312,7 +351,7 @@ on both GS cards, the drone's carrier sense defers to the jammer, and the
 uplink NACK goes through the same air.
 
 **Calibrate** the frame rate per bench geometry, at the pinned rung, 60 s
-per step, until the control shows ~30 base abandoned symbols/min (spec §8);
+per step, until the control shows ~30 base abandoned symbols/min;
 the calibration runs so far are in the findings records below.
 
 **Arms** ([`tools/bench/nack/`](https://github.com/gilankpam/mabur-ground/blob/master/tools/bench/nack/)): `cfg/A0_control.toml` (`[link.nack]
@@ -333,7 +372,7 @@ gaps, fec.log abandoned episodes and `rtx` per sid, air_pct, the last
 loss-sim variant (needs a `MABUR_LOSS_SIM` build). Bench arms are pinned,
 so the stop rule is inert (below): expect `suppressed` 0.
 
-**Pass criteria** (spec §8). *Loss arm*, control vs NACK, 5 min each: base
+**Pass criteria.** *Loss arm*, control vs NACK, 5 min each: base
 truncated + dropped −90 % or better; fill p90 < 25 ms; wasted < 25 %;
 `retx_refused` 0; `air_pct` within 1 pt of control; `ausniff.py` clean;
 `aucadence.py` within the per-rung baseline. *Fade arm* (adaptive ladder,
@@ -348,9 +387,8 @@ as-built gate against these criteria
 
 ## Known limitations
 
-- The tail-trigger geometry guard in [`gs/src/main.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/main.cpp) is a tautology:
-  one fragment == one symbol holds today by construction. A fragmenter
-  change needs a test, not that guard.
+- The tail trigger relies on one fragment being one symbol, true by
+  construction. Nothing checks it: a fragmenter change needs a test.
 - `NackWindow::fill_ms` is drained only by the sideport export. It is
   capped at `NackWindow::kMaxFillSamples` (4096): past that it stops
   appending, so the export's `fill_ms` percentiles cover the window's
