@@ -19,7 +19,7 @@ has arrived and decoded, so:
     air_bytes         = payload_bytes × (1 + overhead(sid)) (+ framing)
 
 The nominal `len·(1+ov)` term underestimates real air at large frames:
-SBI/fragment framing and repair quantization measured a reproducible ~2×
+header and fragment framing and repair rounding measured a reproducible ~2×
 gain error in the open-loop model
 (`docs/findings/2026-08-29-airtime-balance-spike.md`), and framing excess
 runs ~5 % at large frames, more as frames shrink. Nothing compensates for
@@ -119,10 +119,9 @@ continuously — one repair per whole `overhead` credit, as it accrues —
 does not leave a frame's tail with no repair at all: a repair still
 fires every `1/ov` seals, and the undeclared streams add a frame-end
 tail repair of their own as a backstop. The weakness is depth, not
-absence: a frame's last ~`bpb/ov` trailing symbols (where `bpb` is the
-layer's `blocks_per_body` and `ov` its overhead) have fewer than one
-body's worth (`bpb`) of repairs behind them inside the frame, so a loss
-there draws on a thinner repair set and often waits for the next frame
+absence: a frame's last ~`1/ov` packets (`ov` is the layer's overhead)
+have less than one repair behind them inside the frame, so a loss
+there often waits for the next frame
 of the layer (two display periods at 120 fps, since base and enhance
 alternate), completes next to it, and the display drops one of the
 pair. The undeclared streams (MSP, linkbench) run exactly this
@@ -130,56 +129,37 @@ continuous placement, plus one tail repair built at `flush()` as a
 burst-tail backstop.
 
 Every video frame declares itself instead (`UepEncoder::add_frame` calls
-`SwEncoder::begin_frame` before fragmenting it, with
-`n = Fragmenter::chunk_count(len, usable)`). From there to the frame's
-`flush()`, a repair covers only symbols sealed in that frame, at most
-`window` of them: 128 (`kFrameWindowCap`). A frame of more packets than
-that is cut into equal parts of at most one window, each its own FEC frame
-with its own frame number. `begin_frame` holds a part's entire credit to
-its `flush()` instead of spending it as it accrues. `flush()` closes the
-part by rounding the held credit up (`ceil`) and building that many
-repairs inline on the hot thread, each covering every symbol of the part,
-right behind its last source; the remainder below the next whole repair is
-forgiven, not carried into another frame. A declared frame gets no separate
-tail repair — the frame-end batch replaces it. With repairs off
-(`overhead <= 0`) nothing is held and the packets carry no frame fields.
+`SwEncoder::begin_frame` before fragmenting it). Its repairs cover only that
+frame and leave together right behind its last source:
+
+- **Equal packets.** The frame is cut into the fewest packets that hold it
+  (`n`), all of one size, so no packet carries padding beyond a few bytes. The
+  largest symbol is 1384 B (`kVideoSymbolSize`), a 1405 B packet with its
+  21-byte header.
+- **Parts.** A frame of more than 128 packets (`kFrameWindowCap`, about
+  175 kB) is cut into equal parts of at most 128, each its own FEC frame with
+  its own frame number and repairs, so a big frame is protected throughout.
+- **Repair count.** `ceil(n × ov)`, at most what the code can build. The
+  rounding is not carried into another frame, and there is no separate tail
+  repair.
+- **The code.** A systematic Reed-Solomon code over GF(256), built with an
+  additive FFT (`common/src/rs_fft.cpp`) on the hot thread as the part ends.
+  Any `n` of the part's packets rebuild it. Its cost grows with
+  `n × log2(repairs)`. It has room for 256 packets, repairs rounded up to a
+  power of two, so a full part of 128 takes up to 128 repairs.
+
+With repairs off (`overhead <= 0`) nothing is built and the packets carry no
+frame fields.
 
 **Why the reach stops at the frame.** A repair that also covers an earlier
 frame carries that frame's losses as extra unknowns. After a dropout, every
 new repair would hold old losses, and the next frames could not be solved
 either: at a low rate a base frame is about 11 packets, so a reach of 128
-symbols spans many frames. Kept inside its frame, a repair has only that
+packets spans many frames. Kept inside its frame, a repair has only that
 frame's losses to solve, so the frame completes as long as it lost no more
-symbols than it has repairs covering them. An earlier frame that is still
+packets than it has repairs. An earlier frame that is still
 incomplete is not FEC's job: a late base frame is recovered by the NACK
 (`docs/fec-nack.md`), a late enhance frame is skipped.
-
-A frame that fits in the window has every repair of its frame-end batch cover
-the whole frame, so any loss in it can use any repair. The cap of 128 is there
-for the drone's CPU: repairs x reach grows with the square of the frame size,
-and the frame-end batch is built inline on the hot thread. A frame past the
-window falls under the tail rule above, and its early repairs cover the symbols
-the frame has sent so far.
-
-**Frames over 128 packets (about 175 kB) are thinly protected.** The receiver
-drops a repair whose first covered symbol is more than its horizon behind the
-newest one heard (`SwDecoder::live_floor`), and the GS sets the horizon to 128
-packets at every block count. The early repairs are built on the worker, so
-those still queued when the frame's last source leaves arrive behind it. Up to
-128 packets all of them are still usable. In a bigger frame:
-
-- At 1 block per packet the reach is as long as the horizon, so a full-reach
-  repair is dropped as soon as two newer packets of its layer are in. Every
-  early repair that arrives behind the last source is lost once the frame is
-  over about 130 packets.
-- At 2 and 4 blocks the reach is still 128 symbols, 64 or 32 packets, so an
-  early repair stays usable for 64 or 96 packets after the last one it covers.
-  Only those covering symbols more than 128 packets before the frame's end are
-  lost.
-
-The frame-end batch is in time, but it is one packet's worth of repairs or
-little more, over the last 128 symbols. A loss that no usable repair fills
-waits for the NACK in a base frame; an enhance frame is dropped.
 
 The rule has no config key: it applies to every declared frame
 unconditionally. Undeclared streams repair over their configured window, across
@@ -381,8 +361,7 @@ their variance into jitter. Knobs, in order of proven usefulness:
 ## 6. Probe stream air share
 
 The always-on probe stream (`docs/link-adaptation.md` "Probe stream")
-adds one video-body-sized SBI body (1405 B,
-`13 + bpb·(16 + symbol_size)` with bpb 1, symbol 1376) after **every**
+adds one packet of the largest video size (1405 B) after **every**
 video AU that went on air, base or enh — 60 bodies/s at 60 fps — at the
 MCS of rung `current + link.probe.rung_offset`, capped at the top rung
 (`drone/src/probe_source.h`, `LadderController::probe_rung()`).
@@ -400,24 +379,17 @@ the cost is zero.
   never the nominal rate alone. The config is one 8-entry per-MCS table
   per width (`docs/bw40.md`); absent = all ones = nominal.
   `encoder.airtime_budget` is therefore a fraction of measured capacity.
-  Real time-occupancy ≈ budget × ~1.16 (SBI/fragment framing ~1.09-1.14
+  Real time-occupancy ≈ budget × ~1.16 (header and fragment framing ~1.09-1.14
   plus probe and MSP, none of them in the formula), so the default 0.65 aims
   at about 75 % of the air at every rung. The gap between a bench table (no GS
   uplink) and the flight-fitted value is the RCF/telemetry slot share; it
   sits inside that ~1.16, not in the table.
-- **Small frames take more than that 75 %.** It is what the formula aims
-  for; rounding each frame up to whole 1405 B packets comes on top, and
-  the formula does not count it. At `fec.blocks_per_packet` 1 a frame's
-  last source and its last repair each fill a whole packet, so the excess
-  grows as frames get smaller (low rate, high fps). Video alone at 20 MHz
-  MCS 0 is about 76 / 84 / 89 % of delivered capacity at 60 / 90 / 120 fps
-  (against 73-75 % at 4 blocks per packet). At 120 fps it is about 78 % at
-  20 MHz MCS 1 and 80 % at 40 MHz MCS 0; from MCS 2 up it is within a few
-  points of the 4-block figure. These are computed from the encoder
-  (overheads 0.5 / 0.25, base 60 % of the bytes, frame sizes ±10 %), not
-  measured on air, and move several points with the frame sizes.
-  On air a full 20 MHz MCS 0 link keeps up at 60 and 90 fps and backs up by
-  ~0.6 s at 120 ([bench](findings/2026-12-29-per-frame-fec.md)).
+- **Small frames take more.** The repair count is rounded up per frame, and
+  the formula does not count that. The excess grows as frames get smaller (low
+  rate, high fps). Video alone at 20 MHz MCS 0 is about 69 / 70 / 78 % of
+  delivered capacity at 60 / 90 / 120 fps; from MCS 1 up, and at 40 MHz, it is
+  70-72 %. These are computed (overheads 0.5 / 0.25, base 60 % of the bytes,
+  frame sizes ±10 %), not measured on air.
 - **The tables are measured per unit.** `maburcal`'s capacity sweep
   (`docs/calibration.md`) saturates the air at each (MCS, width) for 2 s
   with production-sized frames, the production power and the production

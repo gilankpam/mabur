@@ -1,7 +1,6 @@
 # Per-frame FEC: one block per packet, repairs inside their own frame
 
-**Status:** built; current behaviour is described in `docs/airtime-model.md`.
-Open: a full 20 MHz link at MCS 0 overflows at 100-120 fps (last section).
+**Status:** built, then changed before release: the block-count setting described here (`fec.blocks_per_packet`) never shipped. Current behaviour: `docs/rc-protocol.md`, `docs/fec-nack.md`, `docs/airtime-model.md`.
 
 Question: does one 1376 B block per packet, with repairs that cover only
 their own video frame, lose fewer frames than v0.4.1 (four 332 B blocks,

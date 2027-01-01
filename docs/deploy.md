@@ -15,7 +15,8 @@ Restarting either daemon does not fix a version mismatch; finish the
 deploy. The RC wire goldens live in
 `tests/test_rc.cpp`. `RC_VERSION` 21 is a flag day like every other bump.
 A drone config that still has a removed key (the per-width wall tables and
-coding-flag keys, `fec.symbol_size`, `fec.window`, `fec.blocks_per_body`)
+coding-flag keys, `fec.symbol_size`, `fec.window`, `fec.blocks_per_body`,
+`fec.flush_ms`, `radio.tx_threads`)
 fails boot. On the drone,
 `bundle/install.sh` and the over-the-air install remove those lines
 themselves (below); by hand: stop `maburd`, run the new binary's
@@ -322,7 +323,7 @@ rather than reinterpreting it:
 | `key = true` / `false` | everything else |
 
 An int loads into a float field (`airtime_budget = 1` is fine); a float
-never loads into an int field (`blocks_per_packet = 1.0` fails).
+never loads into an int field (`feed_batch = 1.0` fails).
 
 Two ordering rules TOML imposes: top-level scalars must precede the first
 `[table]` header, and once `[[link.ladder]]` opens you cannot go back to

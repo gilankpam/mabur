@@ -198,9 +198,9 @@ Chronological; each line names the section below that carries the detail.
 - 2026-11-28 — walls from two probes and a PA fit: `maburwalls 2`, the
   wall floor is a predicted point, `floor too high` no longer produced
   (see "2026-11-28 — walls from two probes: maburwalls 2").
-- 2026-12-29 — 1, 2 or 4 FEC blocks per packet, RC_VERSION 21: block and
-  symbol counts drop 4x at the default (see "2026-12-29 — FEC block size
-  follows the drone: RC_VERSION 21").
+- 2026-12-29 — one FEC block per packet, RC_VERSION 21: block and symbol
+  counts drop 4x, sideport `salvaged` / `salvage_only` removed (see
+  "2026-12-29 — one block per packet: RC_VERSION 21").
 
 ## 2026-09-23 — `link.pre_fec_loss` scale break, twice
 
@@ -390,6 +390,8 @@ the shipped bundle).
 - **2026-10-01** — `link.vtx_id` (link pairing, section below).
 - **2026-10-03** — `link.home` (the channel set, section below).
 - **2026-10-04** — `hop.enable` (pin is static, section below).
+- **2026-12-29** — `link.streams[].salvaged`, `link.streams[].salvage_only`
+  (nothing is taken out of a damaged packet any more, section below).
 
 ## 2026-08-04 — SNR scale break: `classes.*.snr` is dB, was half-dB
 
@@ -1626,24 +1628,31 @@ comparison:
   (`docs/findings/2026-11-28-wall-probe-fit.md`). Walls from the two
   builds are not pooled.
 
-## 2026-12-29 — FEC block size follows the drone: RC_VERSION 21
+## 2026-12-29 — one block per packet: RC_VERSION 21
 
-A video packet now carries 1, 2 or 4 FEC blocks of 1376, 680 or 332 B
-(before: always 4 of 332 B), and each frame's repairs cover only that
-frame. What changed for a recording or a comparison:
+A video packet is one 21-byte header and one FEC block (before: a 13-byte
+header and four blocks of 332 B, each with its own checksum), and each frame's
+repairs cover only that frame. What changed for a recording or a comparison:
 
-- **RC_VERSION 21.** The block size is read from the SBI header. Telem
-  gains `igi_floor` (sideport `drone.radio.igi_floor`); recordings before
-  it have no record of the drone's IGI floor. A drone and GS at different
-  versions do not link.
-- **Config.** The drone keys `fec.symbol_size`, `fec.window` and
-  `fec.blocks_per_body` are removed; `fec.blocks_per_packet` (default 1) is
-  new.
+- **RC_VERSION 21.** Telem gains `igi_floor` (sideport
+  `drone.radio.igi_floor`); recordings before it have no record of the drone's
+  IGI floor. A drone and GS at different versions do not link.
+- **Config.** The drone keys `fec.symbol_size`, `fec.window`,
+  `fec.blocks_per_body`, `fec.flush_ms` and `radio.tx_threads` are removed.
 - **Counts.** Every block or symbol count in `fec.log`, `ctl.log`,
-  `probe.log` and the sideport drops 4x at the default.
-- **Loss shape.** Repairs cover only their own frame, so a frame is lost to
-  shorter bursts than before, but a lost frame no longer weakens the next
-  one.
+  `probe.log` and the sideport counts packets: 4x lower than before.
+- **Damaged packets.** They used to give up their good blocks. Now a packet
+  that fails the radio's frame check is lost whole: `streams[].corrupt` still
+  counts it, and `streams[].salvaged` and `salvage_only` are gone.
+- **The ladder's loss.** With `link.exact_loss` (on by default) a frame more
+  packets short than it has repairs is the loss, booked when the send order
+  proves it. Before, and with the setting off or a relay card in the receiver,
+  it is packets passing the decoder's horizon. `events.log`'s first line names
+  the settings in effect.
+- **Loss shape.** A frame is lost to shorter bursts than before, but a lost
+  frame no longer weakens the next one.
 - **Stream start.** Losses before the first source a decoder hears (at a
   join or a reset) are not counted.
+- **Drone log.** The repair-cost line `maburd fec_worker sid=N: …` is
+  `maburd fec sid=N: frame_end=… frame_end_us/rep=…`.
 - Recordings from the two sides of the change are not pooled.

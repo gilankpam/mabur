@@ -531,8 +531,7 @@ power for that width (the link channel's plan live, no index override —
 the walls a preceding power sweep just stored, or the chip's own table
 when that channel has none) and in the production A-MPDU mode
 (`ampdu_mode_for(ampdu, mcs, bw)`). Frames are the stamp padded to the
-video body size, `13 + blocks · (16 + symbol size)` (1405 B at every
-`fec.blocks_per_packet`), sent as stream 1
+largest video packet, 1405 B, sent as stream 1
 through `RadioTx::send_bodies` in batches of three. The drone counts
 frames `offered` and `blocked_pct`, the share of the dwell its sender
 spent inside the device's send call.

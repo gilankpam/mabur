@@ -196,7 +196,7 @@ The recorder's channel does not delay the link's frames in the H.265
 engine (the bind-order invariant above; the MI per-stage delays read the
 same recording and idle), but running it costs the link glass latency all
 the same: while the second encode runs, every `maburd` thread — the TX
-writer, the USB threads and the FEC worker on core 0, the frame producer
+writer and the USB threads on core 0, the frame producer
 alone on core 1, the encoder thread — spends 30–45 % more CPU on unchanged
 work, which is memory-system contention from the engine's second 1080p60
 encode. The per-frame transit tails (`dq`, `air`, `fec`) widen, and the GS
