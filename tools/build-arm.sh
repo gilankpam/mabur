@@ -48,32 +48,12 @@ fi
 PKG_CONFIG_BINDIR="$(readlink -f toolchain/pkg-config)/bin"
 export PATH="$PKG_CONFIG_BINDIR:$PATH"
 
-# --- static libusb for the glibc target (once) -----------------------------
-# Patched: a thread waiting for its transfer retries without sleeping while
-# another one is between clearing event_handler_active and unlocking. The TX
-# writer outranks that thread on its core, so it spun for ~600 ms (threads.h).
-LIBUSB_VER=1.0.27
-if [ ! -e "$MABUR_GLIBC_STAGING/libusb-retry-sleeps" ]; then
-  mkdir -p toolchain/libusb-src && cd toolchain/libusb-src
-  [ -d "libusb-$LIBUSB_VER" ] || {
-    curl -LO "https://github.com/libusb/libusb/releases/download/v$LIBUSB_VER/libusb-$LIBUSB_VER.tar.bz2"
-    tar xf "libusb-$LIBUSB_VER.tar.bz2"; }
-  cd "libusb-$LIBUSB_VER"
-  grep -q "usleep(100)" libusb/io.c ||
-    sed -i -e '/#include "libusbi.h"/a #include <unistd.h>' \
-      -e '/event handler was active but went away, retrying/a\		usleep(100);' libusb/io.c
-  grep -q "usleep(100)" libusb/io.c || { echo "error: libusb patch did not apply" >&2; exit 1; }
-  ./configure --host=arm-openipc-linux-gnueabihf --prefix="$MABUR_GLIBC_STAGING" \
-    --enable-static --disable-shared --disable-udev \
-    CC="$OPENIPC_HOST_BIN/arm-openipc-linux-gnueabihf-gcc"
-  make -j"$(nproc)"
-  make install
-  touch "$MABUR_GLIBC_STAGING/libusb-retry-sleeps"
-  cd ../../..
-fi
+# --- static libusb for the glibc target (once), with our patch -------------
+tools/build-libusb-static.sh "$OPENIPC_HOST_BIN/arm-openipc-linux-gnueabihf-gcc" \
+  arm-openipc-linux-gnueabihf "$MABUR_GLIBC_STAGING"
 # Unset any host PKG_CONFIG_PATH so devourer's pkg_check_modules resolves
 # against the staged ARM static libusb, not a host one (libusb is the one
-# dependency still linked statically — the drone rootfs has no libusb).
+# dependency linked statically, so that our patch ships inside maburd).
 unset PKG_CONFIG_PATH || true
 export PKG_CONFIG_LIBDIR="$MABUR_GLIBC_STAGING/lib/pkgconfig"
 export PKG_CONFIG_SYSROOT_DIR=""

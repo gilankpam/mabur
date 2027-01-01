@@ -522,8 +522,10 @@ prints it, only the fingerprint).
 
 - Use `scp -O`: the drone's dropbear has no sftp-server, so modern scp's
   default sftp mode fails. (`-O` works against the GS's openssh too.)
-- `maburd` is a glibc-DYNAMIC armv7 binary (`tools/build-arm.sh`; libusb is
-  linked statically). Every NEEDED library is on the OpenIPC rootfs;
+- `maburd` is a glibc-DYNAMIC armv7 binary. libusb is linked statically, in
+  the bench build (`tools/build-arm.sh`) and in the image alike, because ours
+  carries a patch (`tools/build-libusb-static.sh`): that way an over-the-air
+  update brings it too. Every NEEDED library is on the OpenIPC rootfs;
   `libstdc++.so.6` lives in `/usr/lib`, not `/lib`.
 - `maburd` runs the encoder in-process. There is no `venc.bitrate` key: the
   encoder rate comes only from `RcAgent::run_bitrate_policy()`

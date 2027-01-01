@@ -30,7 +30,28 @@ MABUR_SUPPORTS_IN_SOURCE_BUILD = NO
 # (tools/build-arm.sh) does not use the submodule either -- it points
 # DEVOURER_DIR at a sibling checkout. Sourcing devourer separately keeps the
 # buildroot build consistent with that and lets both trees float.
-MABUR_DEPENDENCIES = libusb host-pkgconf devourer
+MABUR_DEPENDENCIES = host-pkgconf devourer
+
+# maburd links its own patched libusb statically, built by the script the bench
+# build uses. It sits in a directory of its own inside the staging tree:
+# pkg-config adds the sysroot in front of any path outside it. The image still
+# ships Buildroot's libusb (Config.in): a maburd of v0.4.1 or older, put back
+# by a rollback, loads it.
+MABUR_LIBUSB = $(STAGING_DIR)/usr/mabur-libusb
+define MABUR_BUILD_LIBUSB
+	PATH=$(BR_PATH) $(@D)/tools/build-libusb-static.sh \
+		"$(TARGET_CC)" $(GNU_TARGET_NAME) $(MABUR_LIBUSB)
+endef
+MABUR_PRE_CONFIGURE_HOOKS += MABUR_BUILD_LIBUSB
+MABUR_CONF_ENV = PKG_CONFIG_LIBDIR=$(MABUR_LIBUSB)/lib/pkgconfig
+# devourer includes <libusb-1.0/libusb.h>, one level above what the .pc names.
+MABUR_MAKE_ENV = CPATH=$(MABUR_LIBUSB)/include
+
+# The patch is only in our copy: refuse an image whose maburd loads another.
+define MABUR_CHECK_LIBUSB
+	! $(TARGET_READELF) -d $(MABUR_BUILDDIR)/drone/maburd | grep -q 'NEEDED.*libusb'
+endef
+MABUR_POST_BUILD_HOOKS += MABUR_CHECK_LIBUSB
 
 # BUILD_SHARED_LIBS=OFF: devourer's add_library(devourer ...) has no explicit
 # STATIC/SHARED, so it follows BUILD_SHARED_LIBS. Buildroot defaults that ON,
@@ -38,7 +59,7 @@ MABUR_DEPENDENCIES = libusb host-pkgconf devourer
 # maburd died with "error while loading shared libraries: libdevourer.so".
 # Forcing it OFF links devourer (and mabur_common) statically into maburd, the
 # same self-contained layout tools/build-arm.sh produces; the only remaining
-# runtime deps are Buildroot's own libusb/libstdc++/libc, which are on the image.
+# runtime deps are Buildroot's own libstdc++/libc, which are on the image.
 # (maburd also dlopens the SigmaStar MI libraries from the vendor rootfs at
 # runtime -- that is why it must stay a glibc DYNAMIC executable.)
 #

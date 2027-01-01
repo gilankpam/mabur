@@ -1,0 +1,23 @@
+A thread waiting for its transfer retries without sleeping while another
+one is between clearing event_handler_active and unlocking. maburd's TX
+writer outranks that thread on its core, so it spun for ~600 ms
+(drone/src/maburd/threads.h). Sleep between the retries.
+
+--- a/libusb/io.c
++++ b/libusb/io.c
+@@ -22,6 +22,7 @@
+  */
+ 
+ #include "libusbi.h"
++#include <unistd.h>
+ 
+ /**
+  * \page libusb_io Synchronous and asynchronous device I/O
+@@ -2385,6 +2386,7 @@
+ 		 * time it took us to reach this point. try the cycle again. */
+ 		libusb_unlock_event_waiters(ctx);
+ 		usbi_dbg(ctx, "event handler was active but went away, retrying");
++		usleep(100);
+ 		goto retry;
+ 	}
+ 

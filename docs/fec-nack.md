@@ -73,6 +73,8 @@ passed everything sent before it.
   delivered it. A card that lags, is deaf or is off the channel is waited for
   no longer than the hand-over time, 1 ms (`FrameLedger::kHandOverUs`) after
   the leading card passed the packet.
+  The last packets of a frame are passed only when the next frame starts, so a
+  loss there is known one frame later.
 - **Dead frame.** A frame is dead, it cannot heal on its own, once more of its
   packets are lost and still missing than it has repairs. A packet that
   arrives after it was called lost stops counting.
