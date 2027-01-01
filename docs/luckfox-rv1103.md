@@ -31,7 +31,8 @@ behind it: `star6e` (default) or `rkmpi`, which is
 | bitrate, frame rate and keyframe requests from the link | anything above 60 fps |
 | the 1:1 droppable-frame split (`VENC_GOPMODE_TSVC2`) | slices (`venc.slices` must be 1), so no slice salvage |
 | mirror / flip, a rebuild over MAVLink | `qp_delta`, `max_ipprop`, `min_iqp`, `superframe_p_pct`, `intra_refresh_*`, ROI: ignored, and said so at boot |
-| frame timestamps and `enc_us` | phase lock, snapshot, the SD recorder |
+| frame timestamps and `enc_us` | snapshot, the SD recorder |
+| the phase lock ([`phase-lock.md`](phase-lock.md)): the ground station steers the camera's frame rate | |
 
 `venc.fps` and `venc.size` pick the camera mode, the first row that fits:
 
@@ -63,8 +64,7 @@ settings:
   shading table on the window, which is a little too strong at its corners.
 - 20 MB of camera memory, so `rk_dma_heap_cma=24M` on the kernel command line,
   which the image has. With 12M the encoder channel is not created.
-- `encoder.bitrate_max_kbps = 10000`. Capture to encoded frame takes 30 ms in
-  this mode and the one core is busier. Above about 12 Mbit/s the TX queue backs up, the congestion shed
+- `encoder.bitrate_max_kbps = 10000`. The one core is busier in this mode. Above about 12 Mbit/s the TX queue backs up, the congestion shed
   ([`link-adaptation.md`](link-adaptation.md)) drops the droppable frames and
   the ground station shows 30 fps. At 10 Mbit/s the link holds 60 fps on MCS4 at
   40 MHz with about 60 % of the core busy.
@@ -78,12 +78,37 @@ setting belongs to the ground station and does not follow the drone. On those
 drones the flattening also keeps frame sizes down at low bitrates; this build
 has no counterpart.
 
+**The encoder starts on a frame while the camera is still reading it out.** The
+ISP writes into a wrap buffer of half the picture's height and the encoder
+follows it (Rockchip's "wrap" mode), so a frame is encoded about 4 ms after its
+last line: 20 ms from the start of the readout at 1920x1080, where encoding a
+finished frame took 30. It is used when `venc.size` is the camera mode's own
+size. With a quarter of the height, the vendor sample's value, the encoder
+fell behind about once in 500 frames at 1920x1080 and 60 fps and skipped the
+frame; with half it did not in 10 000. A skipped frame (a gap in the encoder's
+sequence numbers) asks for a keyframe, like a frame lost to a full ring.
+
+**The phase lock writes the sensor's frame length itself**, over the camera's
+I2C bus: the driver's control for it cannot make a frame shorter than the
+mode's own, which steering needs. One line is 52 mfps at 1920x1080. The auto
+exposure runs at a fixed frame rate and leaves the register alone.
+
 The encoder does not mark its droppable frames in the stream the way the link
 reads them; it reports them beside it (`enRefType`). `publish()` sets the NAL
 type from that.
 
 The RV1103 has one Cortex-A7, where `maburd`'s thread placement assumes two.
 On one core it pins nothing and leaves the TX writer at normal priority.
+The radio driver's housekeeping runs at the lowest priority here (devourer's
+`tuning.j3_runtime_nice`, set in `real_mode.cpp`): every 2 s it is 25 to 45 ms
+of register transfers, and at normal priority the frames sent meanwhile arrive
+about 10 ms late. That is enough to widen the ground station's lateness
+allowance and to drop its phase lock every half minute.
+
+With all of that, the ground station measures 45 ms from the start of a frame's
+readout to the screen at 1920x1080, 60 fps and 10 Mbit/s on MCS4 at 20 MHz,
+phase lock held: 20 ms to the encoded frame, 7 on the air and in FEC, 4 to
+decode, 8 waiting for the refresh, 4 to the display.
 
 ## Build
 

@@ -536,6 +536,11 @@ int run_real_mode(const Config& cfg, uint8_t start_ch, const std::string& cfg_pa
   // back to back: the chip stops answering and stays at full speed until its
   // 5 V is cut. One transfer at a time costs start-up time and slower hops.
   dev_cfg.usb.ctrl_batch = false;
+  // One core: the radio's 2 s housekeeping is 25 to 45 ms of register
+  // transfers, and at normal priority it holds the video sender back that
+  // long. spike: MABUR_J3_NICE overrides, for the bench.
+  dev_cfg.tuning.j3_runtime_nice =
+      std::getenv("MABUR_J3_NICE") ? std::atoi(std::getenv("MABUR_J3_NICE")) : 19;
 #endif
 
   WiFiDriver wifi_driver{logger};

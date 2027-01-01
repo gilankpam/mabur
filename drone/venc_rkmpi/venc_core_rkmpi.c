@@ -25,9 +25,11 @@
 #include "rk_aiq_user_api2_sysctl.h"
 
 #include <fcntl.h>
+#include <linux/i2c-dev.h>
 #include <linux/v4l2-subdev.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -58,6 +60,9 @@ static int g_stop;
 static uint32_t g_frames;
 static int g_kbps = -1;
 static SensorMode g_mode;   /* the running mode; valid while g_chn_up */
+static int g_i2c = -1;      /* the camera's register bus, for the frame length */
+static uint32_t g_vts;      /* the mode's own frame length in lines; 0 = no steering */
+static int g_off_mfps;      /* the phase-lock offset now on the sensor */
 
 static const MPP_CHN_S kVi = {RK_ID_VI, 0, CHN};
 static const MPP_CHN_S kVenc = {RK_ID_VENC, 0, CHN};
@@ -74,6 +79,7 @@ static int rk_fail(const char *what, int rc)
 static int sensor_set_mode(const char *name)
 {
 	struct v4l2_subdev_format fmt;
+	struct v4l2_control vblank = {V4L2_CID_VBLANK, 0};
 	char path[64], got[64];
 	int i, fd = -1, rc;
 
@@ -100,6 +106,10 @@ static int sensor_set_mode(const char *name)
 	fmt.format.width = g_mode.w;
 	fmt.format.height = g_mode.h;
 	rc = ioctl(fd, VIDIOC_SUBDEV_S_FMT, &fmt);
+	/* The mode's frame length, from the driver: the sensor's own register
+	 * holds it only once the stream has started. */
+	g_vts = ioctl(fd, VIDIOC_G_CTRL, &vblank) == 0 ?
+		fmt.format.height + (uint32_t)vblank.value : 0;
 	close(fd);
 	if (rc != 0)
 		return rk_fail("setting the camera mode", rc);
@@ -112,6 +122,63 @@ static int sensor_set_mode(const char *name)
 		return -1;
 	}
 	return 0;
+}
+
+/* ── Phase-lock steering ──────────────────────────────────────────────── */
+
+#define REG_VTS_H 0x320e /* frame length in lines, high byte; the low is next */
+
+/* Opens the camera's bus; the driver's name ends in "<bus>-<address>". The
+ * driver's own control cannot make a frame shorter than the mode's, so the
+ * register is written directly; the auto exposure leaves it alone at a fixed
+ * frame rate. */
+static void steer_open(const char *name)
+{
+	const char *at = strrchr(name, ' ');
+	unsigned bus, addr;
+	char path[32];
+
+	g_off_mfps = 0;
+	if (!at || sscanf(at, " %u-%x", &bus, &addr) != 2)
+		return;
+	snprintf(path, sizeof(path), "/dev/i2c-%u", bus);
+	g_i2c = open(path, O_RDWR | O_CLOEXEC);
+	if (g_i2c < 0 || ioctl(g_i2c, I2C_SLAVE_FORCE, addr) != 0) {
+		fprintf(stderr, "WARN: venc: no phase-lock steering (%s)\n", path);
+		g_vts = 0;
+	}
+}
+
+/* The frame length for the mode's rate plus mfps. Whole lines only, so near
+ * lock the GS's loop toggles between two neighbours. */
+static uint32_t steer_lines(uint32_t vts, uint32_t fps, int mfps)
+{
+	const int64_t nom = (int64_t)fps * 1000;
+
+	return (uint32_t)((vts * nom + (nom + mfps) / 2) / (nom + mfps));
+}
+
+int venc_set_sensor_offset(int mfps)
+{
+	int rc = -1;
+
+	if (mfps < -500 || mfps > 500)
+		return -1;
+	pthread_mutex_lock(&g_lock);
+	if (g_chn_up && g_vts && g_i2c >= 0) {
+		const uint32_t vts = steer_lines(g_vts, g_mode.fps, mfps);
+		const uint8_t w[3] = {(REG_VTS_H + 1) >> 8, (REG_VTS_H + 1) & 0xff,
+			(uint8_t)vts};
+
+		/* Only the low byte is written: one write, so no frame sees half
+		 * of a new length. */
+		if (vts >> 8 == g_vts >> 8 && write(g_i2c, w, 3) == 3) {
+			g_off_mfps = mfps;
+			rc = 0;
+		}
+	}
+	pthread_mutex_unlock(&g_lock);
+	return rc;
 }
 
 static int isp_start(const VencCfg *cfg)
@@ -153,10 +220,26 @@ static int isp_start(const VencCfg *cfg)
 	if ((cfg->mirror || cfg->flip) &&
 	    rk_aiq_uapi2_setMirrorFlip(g_aiq, cfg->mirror, cfg->flip, 0) != 0)
 		fprintf(stderr, "WARN: venc: mirror/flip not applied\n");
+	steer_open(info.sensor_info.sensor_name);
 	return 0;
 }
 
 /* ── Capture and encoder channels ─────────────────────────────────────── */
+
+/* Lines of the wrap buffer between the ISP and the encoder, 0 = off: with it
+ * the encoder starts on a frame while the camera is still reading it out,
+ * instead of after its last line. spike: MABUR_WRAP overrides (0 = off). */
+static uint32_t wrap_lines(const VencCfg *cfg)
+{
+	const char *e = getenv("MABUR_WRAP");
+	/* A quarter of the picture overflowed about once in 500 frames at
+	 * 1920x1080 and 60 fps; half did not in 10 000. */
+	uint32_t n = e ? (uint32_t)atoi(e) : cfg->height / 2u;
+
+	if (n == 0 || cfg->width != g_mode.w || cfg->height != g_mode.h)
+		return 0; /* the wrap path takes the camera's own size only */
+	return n < 128 ? 128 : n > cfg->height ? cfg->height : n;
+}
 
 static int vi_start(const VencCfg *cfg)
 {
@@ -195,6 +278,17 @@ static int vi_start(const VencCfg *cfg)
 	rc = RK_MPI_VI_SetChnAttr(0, CHN, &chn);
 	if (rc != RK_SUCCESS)
 		return rk_fail("VI_SetChnAttr", rc);
+	if (wrap_lines(cfg)) {
+		VI_CHN_BUF_WRAP_S wrap;
+
+		memset(&wrap, 0, sizeof(wrap));
+		wrap.bEnable = RK_TRUE;
+		wrap.u32BufLine = wrap_lines(cfg);
+		wrap.u32WrapBufferSize = wrap.u32BufLine * cfg->width * 3u / 2u;
+		rc = RK_MPI_VI_SetChnWrapBufAttr(0, CHN, &wrap);
+		if (rc != RK_SUCCESS)
+			return rk_fail("VI_SetChnWrapBufAttr", rc);
+	}
 	rc = RK_MPI_VI_EnableChn(0, CHN);
 	if (rc != RK_SUCCESS)
 		return rk_fail("VI_EnableChn", rc);
@@ -246,6 +340,18 @@ static int venc_start(const VencCfg *cfg)
 	if (rc != RK_SUCCESS)
 		return rk_fail("VENC_CreateChn", rc);
 	g_chn_up = 1;
+	if (wrap_lines(cfg)) {
+		VENC_CHN_BUF_WRAP_S wrap;
+
+		memset(&wrap, 0, sizeof(wrap));
+		wrap.bEnable = RK_TRUE;
+		wrap.u32BufLine = wrap_lines(cfg);
+		rc = RK_MPI_VENC_SetChnBufWrapAttr(CHN, &wrap);
+		if (rc != RK_SUCCESS)
+			return rk_fail("VENC_SetChnBufWrapAttr", rc);
+	}
+	printf("> venc: wrap buffer %u lines, frame length %u lines\n",
+		(unsigned)wrap_lines(cfg), (unsigned)g_vts);
 	memset(&recv, 0, sizeof(recv));
 	recv.s32RecvPicNum = -1;
 	rc = RK_MPI_VENC_StartRecvFrame(CHN, &recv);
@@ -315,6 +421,8 @@ static void *encoder_thread(void *arg)
 	VENC_PACK_S packs[8];
 	VENC_STREAM_S s;
 	uint64_t last = wb_monotonic_us();
+	uint32_t seq = 0, skips = 0;
+	int have_seq = 0;
 
 	(void)arg;
 	while (!__atomic_load_n(&g_stop, __ATOMIC_ACQUIRE)) {
@@ -330,6 +438,17 @@ static void *encoder_thread(void *arg)
 			continue;
 		}
 		last = wb_monotonic_us();
+		/* The encoder gives up a frame when the wrap buffer overruns, and
+		 * the frames after it may lean on the missing one. */
+		if (have_seq && s.u32Seq != seq + 1) {
+			if (skips++ < 20)
+				fprintf(stderr, "WARN: venc: the encoder skipped %u frame(s)\n",
+					(unsigned)(s.u32Seq - seq - 1));
+			if (g_cb.on_chain_break)
+				g_cb.on_chain_break(g_cb.user);
+		}
+		seq = s.u32Seq;
+		have_seq = 1;
 		/* Unsplit, one pack is one whole access unit. */
 		const uint8_t *au = RK_MPI_MB_Handle2VirAddr(packs[0].pMbBlk);
 		if (au && packs[0].u32Len)
@@ -365,6 +484,10 @@ static void pipeline_stop(void)
 		rk_aiq_uapi2_sysctl_deinit(g_aiq);
 	}
 	g_aiq = NULL;
+	if (g_i2c >= 0)
+		close(g_i2c);
+	g_i2c = -1;
+	g_vts = 0;
 	if (g_ring)
 		venc_frame_ring_destroy(g_ring);
 	g_ring = NULL;
@@ -542,7 +665,6 @@ int venc_request_idr(void)
 
 /* RcAgent re-sends a refused ROI every tick, so "ignored" must read as done. */
 int venc_set_roi_qp(int qp) { (void)qp; return 0; }
-int venc_set_sensor_offset(int mfps) { (void)mfps; return 0; }
 
 int venc_set_qp_delta(int v) { (void)v; return -1; }
 int venc_set_max_ipprop(int v) { (void)v; return -1; }
@@ -561,6 +683,7 @@ void venc_get_stats(VencStats *out)
 	memset(out, 0, sizeof(*out));
 	out->cur_bitrate_kbps = __atomic_load_n(&g_kbps, __ATOMIC_RELAXED);
 	out->frames_encoded = __atomic_load_n(&g_frames, __ATOMIC_RELAXED);
+	out->sensor_off_mfps = __atomic_load_n(&g_off_mfps, __ATOMIC_RELAXED);
 	/* A restart holds the lock for as long as the camera takes to come
 	 * back, and the caller is the agent thread: skip rather than wait. */
 	if (pthread_mutex_trylock(&g_lock) != 0)
