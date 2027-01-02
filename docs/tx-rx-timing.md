@@ -63,7 +63,7 @@ GS → drone (the uplink: a low duty cycle, but every send is a blast):
 
 | what | cadence | path |
 |---|---|---|
-| RCF (rate-control feedback) | every `link.feedback_ms`: code default 100, bundle 50 | slotted (§3.2); about 180 µs on air incl. preamble |
+| RCF (rate-control feedback) | every `link.feedback_ms` (50) | slotted (§3.2); about 180 µs on air incl. preamble |
 | DISC keepalive | `beacon_keepalive_ms` 1000 | slotted like any RCF |
 | T_NACK (base selective repeat) | at most one per poll, when `link.nack.enable` (bundle: on) | **not slotted**: `send_control_frame` directly, mid-burst (`docs/fec-nack.md` "Packing and send") |
 | T_MAV (MAVLink tunnel, tagged) | on demand | slotted like RCF |
@@ -80,38 +80,35 @@ locally.
 
 ### 3.1 Drone: keep the burst shorter than the period (open loop)
 
-`RcAgent::run_bitrate_policy()` commands the encoder at
+`RcAgent::run_bitrate_policy()` commands the encoder at the highest
+bitrate whose video takes `encoder.airtime_budget` (default 0.70) of the
+air at the rung and frame rate in force. The share is computed from a
+model of the sender: equal-size packets, repairs rounded up per frame, the
+packet headers and per-packet cost, and one probe packet per frame, all at
+the DELIVERED rate (nominal PHY rate × `air_clock.efficiency_<bw>[mcs]`).
+The result is clamped to `encoder.bitrate_min/max_kbps` (1000–24000). The
+formula's one home is `docs/airtime-model.md` §1.
 
-    kbps = 1000 × airtime_budget / [ 0.60·(1+ov_base)/rate_b + 0.40·(1+ov_enh)/rate_e ]
-
-The terms:
-- `rate_*` is each layer's DELIVERED rate: nominal PHY rate ×
-  `air_clock.efficiency_<bw>[mcs]` (`drone/src/air_rate.h`).
-- The result is clamped to `encoder.bitrate_min/max_kbps`.
-- Bundle values are `encoder.airtime_budget` 0.65 and 1000–24000 kbps.
-
-Full description: `docs/link-adaptation.md` "RcAgent owns the encoder".
-
-The intent is that FEC-protected video occupies about `airtime_budget` of
-what the link can really move in each AU period. The rest is idle in which
-the GS can talk.
+The intent is that the video, with everything sent for it, occupies
+`airtime_budget` of each AU period at every rung. The rest is idle in
+which the GS can talk.
 
 It is **open loop**: nothing measures the burst and feeds it back. Duty
 can exceed the budget because:
-- framing excess is deliberately uncompensated (`docs/airtime-model.md`
-  §1);
 - the encoder overshoots CBR on scene bursts
   (`docs/findings/2026-09-03-handover-venc-overshoot.md`);
-- the probe body is not a term in the formula.
+- frame sizes vary around the mean the model uses, and a keyframe is many
+  times a P frame.
 
 Three backstops when the burst does not fit the period. None of them is a
 timing mechanism; they bound the damage when the open-loop budget is wrong.
 
-- **TxQueue** (`drone/src/tx_queue.h`, `kTxQueueCap` 256 bodies, about
-  150 ms). It drops the oldest body on overflow, so an overrun becomes
+- **TxQueue** (`drone/src/tx_queue.h`, `kTxQueueCap` 256 packets: 35 ms
+  of air at MCS 5 / 40 MHz, 480 ms at MCS 0 / 20 MHz). It drops the oldest body on overflow, so an overrun becomes
   bounded latency plus FEC-recoverable erasures rather than an
   ever-growing backlog. The GS cannot tell a queue drop from an RF loss.
-- **Congestion shed.** At half the queue cap, the drone sheds the enh layer
+- **Congestion shed.** At half the queue cap, or when the queue holds
+  twice `air_clock.shed_ms` of air, the drone sheds the enh layer
   before it is queued, which the GS scores as silence, not loss
   (`docs/link-adaptation.md` "Drone congestion shed").
 - **Air clock.** This sheds enh AUs when the modelled air backlog reaches
@@ -187,8 +184,7 @@ resulting uplink loss:
 1. **The GS slotter (3.2).** Sends land in the drone's gaps.
 2. **Carrier sense on both ends.** Neither end keys up into the other's
    PPDU. With `radio.cca = false` only the GS still defers.
-3. **Failsafe timing.** After `link.failsafe_ms` with no RCF (code default
-   1000, bundle 3000), the drone drops to the max-range op. After
+3. **Failsafe timing.** After `link.failsafe_ms` (3000) with no RCF, the drone drops to the max-range op. After
    `link.rendezvous_ms` (30000) it re-rendezvouses. These are the only
    drone-side reactions to not hearing the GS.
 
@@ -210,7 +206,7 @@ Per AU period, `T = 1/fps_AU` (16.7 ms at 60 AU/s):
 | variable | moves | effect on the idle |
 |---|---|---|
 | fps | `T` | SVC-T alternation halves the per-AU period but also halves each AU |
-| bitrate | AU_bytes | linear; the open-loop budget targets `airtime_budget` of delivered capacity |
+| bitrate | AU_bytes | linear; the open-loop budget targets `airtime_budget` of the air |
 | FEC overhead pair | ×(1+ov) per stream | bundle base 0.5 / enh 0.25 → base bursts carry 1.5× payload air, enh 1.25× |
 | MCS / width | serialization | the ladder's whole point: each rung re-targets bitrate so `burst/T` stays near the budget, so the *idle in ms* is roughly rung-independent by design |
 | probe | +1 body per AU | always at the burst end; it is the slotter's release signal |
@@ -264,11 +260,12 @@ clock are what break it.
 - **Is there idle?** `link.rcf_slot.{au,probe,timeout,passthru,tail_ub_ms}`
   on the sideport (grace sends count under `au`). The timeout share is the
   single best health number for this.
-- **Open-loop error.** Compare `link.air_pct` against
-  `encoder.airtime_budget × air_clock.efficiency_<bw>[mcs]`, not against
-  the budget alone. `link.air_pct` is injected rate over NOMINAL PHY rate
-  for streams 0/1 ([`gs/src/stats_exporter.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/stats_exporter.cpp)), while the budget is a
-  fraction of DELIVERED rate. `link.air_pct` does not include the probe.
+- **Open-loop error.** `link.air_pct` is injected rate over NOMINAL PHY
+  rate for streams 0/1 ([`gs/src/stats_exporter.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/stats_exporter.cpp)), without the probe
+  and without the per-packet cost, while the budget is a share of real air
+  time with both. `link.air_pct` therefore reads below
+  `encoder.airtime_budget × air_clock.efficiency_<bw>[mcs]`, by more at a
+  low rung and a high frame rate.
 - **Uplink delivery.** Compare `drone.rcf.rx_pps` against the TX card's
   `cards[].tx_pps`. At or above 90 %, sends are landing in gaps.
 - **Every send against every burst.** Run the GS with `MABUR_GAPLOG=1`

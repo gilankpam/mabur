@@ -36,6 +36,7 @@ void SwDecoder::reset_state(uint64_t v) {
   retx_await_src_.clear();
   newest_v_ = v;
   base_ = v;
+  hold_ = false;  // the held seq belongs to the old seq space
   arr_.reset(v);
   ++resets_;
   wm_open_ = false;
@@ -66,7 +67,18 @@ void SwDecoder::mark_transition() {
 // packets vanished with every loss counter frozen (seen on hardware as
 // video corruption). Using the horizon floor admits them
 // during the join window and is identical to base_ in steady state.
-uint64_t SwDecoder::live_floor() const { return newest_v_ - horizon_; }
+uint64_t SwDecoder::live_floor() const {
+  if (!hold_) return newest_v_ - horizon_;
+  return std::min(newest_v_, std::max(hold_v_, newest_v_ - kMaxHeld));
+}
+
+void SwDecoder::hold_floor(uint32_t wire_seq) {
+  if (!have_seq_) return;
+  const uint64_t v = unwrap(wire_seq);
+  // The floor only moves forward: state below it is already gone.
+  if (!hold_ || v > hold_v_) hold_v_ = v;
+  hold_ = true;
+}
 
 std::vector<uint32_t> SwDecoder::missing_sources(uint32_t lookback) const {
   std::vector<uint32_t> out;
@@ -92,7 +104,7 @@ SwDecoder::SourceState SwDecoder::source_state(uint32_t wire_seq) const {
 void SwDecoder::advance(uint64_t newest_candidate) {
   if (newest_candidate <= newest_v_) return;
   newest_v_ = newest_candidate;
-  const uint64_t nb = newest_v_ - horizon_;  // vseqs start at 2^32 >> horizon
+  const uint64_t nb = live_floor();  // vseqs start at 2^32 >> horizon
   if (nb <= base_) return;
   // Every seq in [base_, nb) that never became known is lost for good.
   // Evict all known seqs below nb, but only those in [base_, nb) offset the

@@ -39,24 +39,6 @@ void decode_profile(uint8_t p, PhyMode& mode, uint8_t& mcs, uint8_t& bw);
 // the same MCS, so true is the default).
 std::array<LayerTxSpec, 2> ladder_from(PhyMode mode, uint8_t mcs, uint8_t bw,
                                        bool ldpc = true);
-
-struct ProfileRow {
-  uint8_t mcs;
-  double ov_base;
-  double ov_enh;
-  uint8_t bw;
-};
-
-// DEFAULT_PROFILE_TABLE verbatim (energy-ranked, index 0 = max range/failsafe
-// -> index 4 = max quality).
-const std::array<ProfileRow, 5>& profile_table();
-constexpr int MAX_RANGE_PROFILE = 0;
-
-// Builds the 2-slot ladder for profile_table()[idx] — equivalent to
-// ladder_from(mode, row.mcs, row.bw) (HT mode; the vendored table is
-// HT-only).
-std::array<LayerTxSpec, 2> ladder_for_row(int idx);
-
 // On-air PHY data rate (Mbps) for a LayerTxSpec.
 double phy_rate_mbps(const LayerTxSpec& s);
 

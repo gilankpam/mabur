@@ -392,6 +392,8 @@ the shipped bundle).
 - **2026-10-04** — `hop.enable` (pin is static, section below).
 - **2026-12-29** — `link.streams[].salvaged`, `link.streams[].salvage_only`
   (nothing is taken out of a damaged packet any more, section below).
+- **2027-01-02** — `link.ctl.counters.demotes_fade` (the ladder no longer
+  steps on an RSSI + SNR drop, section below).
 
 ## 2026-08-04 — SNR scale break: `classes.*.snr` is dB, was half-dB
 
@@ -1656,3 +1658,120 @@ repairs cover only that frame. What changed for a recording or a comparison:
 - **Drone log.** The repair-cost line `maburd fec_worker sid=N: …` is
   `maburd fec sid=N: frame_end=… frame_end_us/rep=…`.
 - Recordings from the two sides of the change are not pooled.
+
+## 2027-01-02 — settings trimmed after the per-frame FEC change
+
+Settings that did nothing, or were known weak, are removed. No wire change.
+
+- **Drone config.** `fec.base_overhead` (the start overhead is 0.5),
+  `air_clock.body_us`, `encoder.roi_threshold_kbps`, `encoder.roi_qp_low`
+  and `encoder.roi_qp_normal` are removed. The drone no longer changes the
+  ROI QP with the bitrate.
+- **GS config.** `video.enh_skip_ms` and `link.fade.predict`, `rssi_db`,
+  `snr_db`, `trigger_ms`, `min_rung` are removed; a file that carries them
+  still starts.
+- **No `fade` demotes.** The ladder no longer steps down on an RSSI + SNR
+  drop: a `ctl.log` from here on has no `fade` reason, and every demote is
+  measured loss. Compare demote counts across this date with that in mind.
+- **Removed sideport key:** `link.ctl.counters.demotes_fade`.
+  `link.ctl.fade.drssi` / `dsnr` stay as labels.
+- **`events.log`.** The header is `eventlog 3`, without `enh_skip_ms`.
+
+## 2027-01-02 — one loss source on the GS
+
+With `link.exact_loss` (the default, off with a relay card) the GS reads
+every loss number from the send-order loss record. No wire change.
+
+- **Pre-FEC loss** (`link.pre_fec_loss`, `link.ctl.pre_fec_loss`, the `S`
+  line's util columns in `ctl.log`) counts every settled packet,
+  repairs included, and is booked within a millisecond of the next packet
+  heard. Before, it counted sources only, 48 packets of the layer later.
+- **Residual loss** (`link.residual_loss`, `link.attrib.residual_cur`,
+  `link.layer_delivery_pct`, the `S` line's `resid` columns) is the
+  undelivered sources of dead frames, booked when the frame is settled, and
+  counts a frame no card heard. Before, it was booked 128 packets of the
+  layer later and a frame nobody heard was only counted by the decoder.
+- **Re-send requests** name packets anywhere in a dead frame; before, only
+  within the newest 64 packets of the layer, so a large frame's early
+  packets were never asked for.
+- **`streams[*].abandoned`, `fec.log` rows** are still the decoder's: they
+  now land when the frame leaves the loss record (64 frames later), not 128
+  packets later. The op stamped on a `fec.log` row is the op at that time.
+- **GS config.** `link.decide_on_loss` is removed (a file that carries it
+  still starts): a newly lost frame is decided on at once whenever
+  `link.exact_loss` is on.
+- **`events.log`.** The header is `eventlog 4`, without `decide_on_loss`.
+- Compare step-down timing and counts across this date with that in mind.
+
+Same date, the ladder's small-sample rules (with `link.exact_loss`):
+
+- **No settle wait after a change of MCS.** The 150 ms residual blank and
+  the 300 ms `enh_settle_ms` gate apply only to a change that keeps the MCS.
+  A step down right after a promote (`enh_residual`, `residual` within
+  300 ms of the promote) is new in recordings from here on.
+- **Util is read over at least 100 packets.** `link.ctl.pre_fec_loss`,
+  `link.ctl.u`/`util_enh` and the `S` line's util columns are lower than the raw
+  ratio whenever the 500 ms window holds fewer than 100 packets of the
+  layer (low rungs, low frame rates, the first packets after a rung
+  change). `link.pre_fec_loss` (the OSD LOSS row) is still the raw ratio.
+
+Same date, the hop verdict (`scanlog 10`):
+
+- **The `V` row drops `<recovered>`.** The verdict no longer reads FEC
+  repairs (`hop.verdict.recovered_x` and `recovered_min` are removed; a
+  file that carries them still starts). `flightreport.py` reads both
+  shapes by marker; `recovered` is `None` on `scanlog 10` rows.
+- **`impaired` (0x01) is rarer.** It was also set by a window whose repairs
+  ran above 3x their 5 s mean at under 3 % loss. A `scanlog <= 9`
+  recording shows more `unknown 01` windows than a `scanlog 10` one of the
+  same air.
+- **`link_loss_pct` in the `V` row** is the loss record's with
+  `link.exact_loss`: all settled packets of the worse layer, repairs
+  included, over at least 100 packets, booked as the packets are settled.
+  Before, it was sources only, 48 packets of the layer late, with no
+  minimum sample: low rungs read higher and later than now.
+
+Same date, the drone's bitrate formula and queue shed:
+
+- **`encoder.airtime_budget` changes meaning.** It was a factor on
+  bytes × (1 + overhead) over the delivered rate; it is the share of the
+  air the video takes with its packet headers, per-packet cost, repair
+  rounding and probe (`docs/airtime-model.md` §1). The default moves from
+  0.65 to 0.70. A drone file that sets the key keeps its number and gets
+  the new meaning: 0.70 now commands about what 0.65 did at MCS 3-5.
+- **`enc.cmd_kbps` per rung differs across this date.** At 60 fps and
+  overheads 0.5 / 0.25, 20 MHz: MCS 5 about +2 %, MCS 2 −3 %, MCS 1 −6 %,
+  MCS 0 −12 %; lower still at 90 and 120 fps, where the old formula did
+  not read the frame rate at all. Air and latency numbers at low rungs are
+  not comparable across the break.
+- **`drone.congestion_shed` at low rungs.** The shed also fires when the
+  queue holds 50 ms of air, not only at half the queue in packets: below
+  about 29 Mb/s delivered it fires earlier than in older recordings.
+
+Same date, the repair floor:
+
+- **Frames carry at least 6 repairs at rungs that aggregate** (MCS 4+ at
+  20 MHz, MCS 2+ at 40 MHz by default). Recordings from here on show more
+  repairs per frame there whenever frames are small (low bitrate for the
+  rung, high frame rate, a still scene): `fec.log` `r` and the repair share
+  of `link.air_pct` rise, and dead enh frames (`events.log` `X` rows) after
+  a short hit are rarer than before at the same rung.
+
+Same date, the layer names (GS only, no wire change):
+
+- **"s1" and "s3" are "base" and "enh".** The old names were the stream
+  ids the two layers had before 2026-08-29.
+- **GS config.** `link.s3_demote`, `link.s3_down_util` and
+  `link.s3_settle_ms` are `link.enh_demote`, `link.enh_down_util` and
+  `link.enh_settle_ms`. A file that carries an old name still starts, and
+  the old key's value is not read: the new key takes its default.
+- **`ctl.log`.** The header is `ctllog 14`. The `E` reasons `s3_residual`
+  and `s3_util` are `enh_residual` and `enh_util`; no column moved.
+  `flightreport.py` shows the new names for older recordings too.
+- **Sideport.** `link.ctl.util3` is `link.ctl.util_enh`;
+  `link.ctl.counters.demotes_s3_residual` and `demotes_s3_util` are
+  `demotes_enh_residual` and `demotes_enh_util`; `link.rungs[]`'s `u3` and
+  `resid3` are `u_enh` and `resid_enh`; the last event's reason strings
+  follow `ctl.log`.
+- The per-card `classes.s0` and `classes.s1` keep their names: those are
+  the stream ids of today (0 base, 1 enh).

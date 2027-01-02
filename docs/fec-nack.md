@@ -106,9 +106,16 @@ header comment is the contract. Core-thread only, like the decoder it
 reads; `GsCore::tick` ([`gs/src/gs_core.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/gs_core.cpp)) polls it once per core-loop iteration right after
 the radio drain, sid 0 only, and only while `[link.nack] enable`.
 
-**Inputs** (`NackInputs`): the decoder's erasure set
+**Inputs** (`NackInputs`): the seqs to ask for. With `link.exact_loss` that
+is `FrameLedger::wanted(0)`: what every dead base frame on the loss record
+is short of, and the sources of base frames no card heard, however far back
+in a large frame they sit. Without it, the decoder's erasure set
 (`SwDecoder::missing_sources`: unknown seqs behind newest, above
-the live floor, ascending; it reaches 64 packets back, not a setting); `SwDecoder::source_state(seq)` (Unknown /
+the live floor, ascending; it reaches 64 packets back, not a setting).
+With `link.exact_loss` the decoder's floor is the oldest frame on the loss
+record (`SwDecoder::hold_floor`), so a re-send is taken for as long as its
+frame is on the record; without it the floor is 128 packets behind the newest.
+Then: `SwDecoder::source_state(seq)` (Unknown /
 Direct / Recovered / Retx / BelowFloor); the FrameStream tail view of the
 newest unfinished sid-0 frame (`count`, `max_idx`, `seq_at_max`,
 `last_progress_ms`); the ladder's own demote util (`vrx.ctl().util()`)
@@ -305,7 +312,7 @@ burst_ms = 20   # bucket depth, ms of air at the current op; 1..200
   order. With `link.exact_loss` a dead base frame is the ladder's loss whether
   or not the re-send then saves it (`docs/link-adaptation.md` "Loss rules").
 - **Residual inputs** use `abandoned + syms_retx` on both paths
-  ([`gs/src/ladder_residual.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/ladder_residual.cpp), the s3 path in [`gs/src/link_health.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/link_health.cpp)).
+  ([`gs/src/ladder_residual.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/ladder_residual.cpp), the enh path in [`gs/src/link_health.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/link_health.cpp)).
   A retx-filled symbol counts as loss even if its direct copy arrives
   later, symmetric with `recovered`.
 - **Latency anchor.** When fragment 0 of an AU arrived in a retx body

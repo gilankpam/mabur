@@ -81,22 +81,6 @@ std::array<LayerTxSpec, 2> ladder_from(PhyMode mode, uint8_t mcs, uint8_t bw, bo
   return ladder;
 }
 
-const std::array<ProfileRow, 5>& profile_table() {
-  static const std::array<ProfileRow, 5> table = {{
-      {0, 2.00, 2.00, 20},
-      {1, 1.50, 1.50, 20},
-      {2, 1.00, 1.00, 20},
-      {4, 0.50, 0.50, 20},
-      {5, 0.20, 0.20, 20},
-  }};
-  return table;
-}
-
-std::array<LayerTxSpec, 2> ladder_for_row(int idx) {
-  const auto& row = profile_table().at(static_cast<size_t>(idx));
-  return ladder_from(PhyMode::HT, row.mcs, row.bw);
-}
-
 double phy_rate_mbps(const LayerTxSpec& s) {
   double r = 0.0;
   if (s.mode == PhyMode::HT) {

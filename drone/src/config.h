@@ -56,10 +56,6 @@ struct FecCfg {
   // One FEC symbol in one radio packet, both layers: 1405 bytes less the
   // packet header.
   int symbol_size() const { return kVideoSymbolSize; }
-  // Literal air overhead: the fraction of repair bytes over source bytes
-  // actually put on air, not a scaled command value — no uep_layer_overhead
-  // ladder translation. Default 0.5 matches the flattened reference ladder.
-  double base_overhead = 0.5;
   // Feed grouping: release sealed bodies to the TX writer in groups of N
   // (TxQueue wakeup batching) so URBs fill their
   // 3-descriptor cap and A-MPDU aggregates can form, instead of the
@@ -78,16 +74,9 @@ struct FecCfg {
 struct EncoderCfg {
   int bitrate_min_kbps = 1000;
   int bitrate_max_kbps = 24000;
-  double airtime_budget = 0.65;
-  int roi_threshold_kbps = 3000;
-  // NEGATIVE, and that is the point: the ROI delta-QP is applied to the
-  // centre region, and a LOWER QP means MORE bits there. -24 is the
-  // hardware-validated value the shipped bundle carries (configs/, and
-  // test_config's bundle assertions); the +8 that used to sit here was a
-  // sign-flipped placeholder that would have spent fewer bits on the
-  // centre of frame exactly when the link is poorest.
-  int roi_qp_low = -24;
-  int roi_qp_normal = 0;
+  // Share of the air the video takes, with its repairs, packet overhead
+  // and probe (air_rate.h).
+  double airtime_budget = 0.70;
 
   bool operator==(const EncoderCfg&) const = default;
 };
@@ -177,6 +166,11 @@ struct AmpduCfg {
   int min_mcs_20 = 4;
   int min_mcs_40 = 2;
 
+  // Packets one aggregate may hold at this MCS and width; 0 = singles.
+  int packets_at(int mcs, int bw) const {
+    return max_num > 0 && mcs >= (bw == 40 ? min_mcs_40 : min_mcs_20) ? max_num : 0;
+  }
+
   bool operator==(const AmpduCfg&) const = default;
 };
 
@@ -184,8 +178,7 @@ struct AmpduCfg {
 // shed_ms 0 = observe only (the model runs and exports, nothing is dropped);
 // > 0 drops an enh AU whose arrival finds the modelled backlog at or past
 // shed_ms. efficiency is the fraction of nominal PHY rate treated as
-// capacity; body_us a fixed per-body cost. Both are calibrated on the bench,
-// not derived.
+// capacity, calibrated on the bench, not derived.
 struct AirClockCfg {
   int shed_ms = 25;
   // Delivered/nominal air capacity per HT MCS 0..7, measured at saturation,
@@ -194,11 +187,10 @@ struct AirClockCfg {
   // mcs0-3 under ampdu.min_mcs_20 4, agg6 above). 40 MHz:
   // docs/findings/2026-09-23-bw40-sweep.md (agg6, flat 0.74-0.77, no
   // rung-0 exception). Priced into BOTH run_bitrate_policy
-  // (encoder.airtime_budget is a fraction of this, not of nominal) and the
+  // (encoder.airtime_budget is a share of the air at these rates) and the
   // air clock. All ones = nominal.
   std::array<double, 8> efficiency_20 = {0.93, 0.88, 0.84, 0.80, 0.76, 0.76, 0.78, 0.76};
   std::array<double, 8> efficiency_40 = {0.77, 0.75, 0.75, 0.75, 0.74, 0.77, 0.76, 0.75};
-  int body_us = 0;
 
   bool operator==(const AirClockCfg&) const = default;
 };

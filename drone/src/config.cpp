@@ -128,32 +128,25 @@ void parse_radio(const Value& j, RadioCfg& r) {
 }
 
 void parse_fec(const Value& j, FecCfg& f) {
-  check_known_keys(j, {"base_overhead", "feed_batch"}, "fec");
-  assign_if_present(j, "base_overhead", f.base_overhead, "fec");
+  check_known_keys(j, {"feed_batch"}, "fec");
   assign_if_present(j, "feed_batch", f.feed_batch, "fec");
   if (f.feed_batch < 0 || f.feed_batch > 8)
     fail("fec.feed_batch", "must be in [0,8] (0 = streaming push)");
-  if (f.base_overhead < 0.1 || f.base_overhead > 2.0) fail("fec.base_overhead", "must be in [0.1,2.0]");
 }
 
 void parse_encoder(const Value& j, EncoderCfg& e) {
   check_known_keys(j,
-                    {"bitrate_min_kbps", "bitrate_max_kbps", "airtime_budget",
-                     "roi_threshold_kbps", "roi_qp_low", "roi_qp_normal"},
+                    {"bitrate_min_kbps", "bitrate_max_kbps", "airtime_budget"},
                     "encoder");
   assign_if_present(j, "bitrate_min_kbps", e.bitrate_min_kbps, "encoder");
   assign_if_present(j, "bitrate_max_kbps", e.bitrate_max_kbps, "encoder");
   assign_if_present(j, "airtime_budget", e.airtime_budget, "encoder");
-  assign_if_present(j, "roi_threshold_kbps", e.roi_threshold_kbps, "encoder");
-  assign_if_present(j, "roi_qp_low", e.roi_qp_low, "encoder");
-  assign_if_present(j, "roi_qp_normal", e.roi_qp_normal, "encoder");
 
   if (e.bitrate_min_kbps < 100) fail("encoder.bitrate_min_kbps", "must be >= 100");
   if (e.bitrate_min_kbps >= e.bitrate_max_kbps)
     fail("encoder.bitrate_min_kbps", "must be < encoder.bitrate_max_kbps");
   if (e.airtime_budget <= 0.0 || e.airtime_budget > 1.0)
     fail("encoder.airtime_budget", "must be in (0,1]");
-  if (e.roi_threshold_kbps < 0) fail("encoder.roi_threshold_kbps", "must be >= 0");
 }
 
 // venc: boot-time encoder pipeline config -> VencCfg. The venc core is a pure
@@ -555,7 +548,7 @@ void parse_ampdu(const Value& j, AmpduCfg& a) {
 }
 
 void parse_air_clock(const Value& j, AirClockCfg& a) {
-  check_known_keys(j, {"shed_ms", "efficiency_20", "efficiency_40", "body_us"}, "air_clock");
+  check_known_keys(j, {"shed_ms", "efficiency_20", "efficiency_40"}, "air_clock");
   assign_if_present(j, "shed_ms", a.shed_ms, "air_clock");
   auto parse_eff = [&](const char* key, std::array<double, 8>& out) {
     if (!j.contains(key)) return;
@@ -574,16 +567,15 @@ void parse_air_clock(const Value& j, AirClockCfg& a) {
   };
   parse_eff("efficiency_20", a.efficiency_20);
   parse_eff("efficiency_40", a.efficiency_40);
-  assign_if_present(j, "body_us", a.body_us, "air_clock");
   if (a.shed_ms < 0 || a.shed_ms > 60000)
     fail("air_clock.shed_ms", "must be in [0,60000] (0 = observe only)");
-  if (a.body_us < 0) fail("air_clock.body_us", "must be >= 0");
 }
 
 }  // namespace
 
 std::array<UepLayerCfg, 2> Config::uep_layers() const {
-  return video_layers(fec.base_overhead);
+  // Both layers until the first commanded op sets the rung's own pair.
+  return video_layers(0.5);
 }
 
 Config load_config(const std::string& path, std::vector<std::string>* defaulted) {

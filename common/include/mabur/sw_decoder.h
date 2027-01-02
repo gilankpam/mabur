@@ -81,6 +81,15 @@ class SwDecoder {
   // own symbol's seq).
   const std::vector<uint32_t>& last_out_seqs() const { return last_out_seqs_; }
 
+  // An owner that knows which symbols are still wanted names the oldest one:
+  // the state floor then sits at that seq, not a fixed count behind the
+  // newest (kMaxHeld bounds the memory). A symbol is kept, and a re-send of
+  // it taken, for as long as the owner wants it, at any packet rate. Until
+  // the first call, and again after an encoder restart, the floor is the
+  // constructor's horizon.
+  void hold_floor(uint32_t wire_seq);
+  static constexpr uint64_t kMaxHeld = 8192;
+
   // Drops repair rows first seen more than deadline_ms ago. Call ~1 Hz.
   // Precondition: now_ms monotonic non-decreasing.
   int expire_rows_older_than(uint64_t deadline_ms, uint64_t now_ms);
@@ -168,7 +177,7 @@ class SwDecoder {
   };
 
   uint64_t unwrap(uint32_t s) const;
-  // Genuinely-unrecoverable floor (newest_v_ - horizon_); admit/drop checks
+  // Genuinely-unrecoverable floor (the held seq, or newest_v_ - horizon_); admit/drop checks
   // use this rather than base_, which lags at newest_v_ during the opening
   // horizon after a join. See sw_decoder.cpp for the join-loss bug this fixes.
   uint64_t live_floor() const;
@@ -188,6 +197,8 @@ class SwDecoder {
 
   SwConfig cfg_;
   uint64_t horizon_;
+  bool hold_ = false;      // hold_floor() names the floor
+  uint64_t hold_v_ = 0;
   bool have_seq_ = false;
   uint64_t newest_v_ = 0;  // highest virtual seq seen or implied
   uint64_t base_ = 0;      // state floor (inclusive)

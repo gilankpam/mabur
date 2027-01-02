@@ -24,6 +24,10 @@ struct SwConfig {
   int window = 128;
   double overhead = 0.25;  // repair symbols per source symbol
   uint8_t sid = 0;         // stream id written in every packet
+  // The fewest repairs a declared frame gets while overhead > 0: a small
+  // frame's share of the overhead rounds to a repair or two, which one
+  // lost transmission of several packets takes out whole.
+  int min_repairs = 0;
   int max_packet_size() const { return symbol_size - 2; }
 };
 
@@ -118,6 +122,7 @@ class SwEncoder {
 
   // Takes effect immediately (no block boundary to wait for).
   void set_overhead(double overhead) { cfg_.overhead = overhead; }
+  void set_min_repairs(int n) { cfg_.min_repairs = n; }
 
   bool has_pending() const { return cur_len_ != 0; }
   size_t oversize_drops() const { return oversize_drops_; }

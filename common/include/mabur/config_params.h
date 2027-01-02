@@ -41,7 +41,7 @@ inline constexpr Row kTable[] = {
     {"ENC_BITRATE_MAX", "encoder", "bitrate_max_kbps", Type::Int32, Apply::Knob,
      "Bitrate ceiling, kbps"},
     {"ENC_AIRTIME", "encoder", "airtime_budget", Type::Real32, Apply::Knob,
-     "Share of the link's real capacity the video may use"},
+     "Share of the air the video takes, with repairs, packet overhead and probe"},
     {"REC_ENABLE", "record", "enable", Type::Bool, Apply::Rebuild,
      "Enable the onboard microSD recorder"},  // the recorder's encode channel is part of the pipeline
     {"REC_BITRATE", "record", "bitrate_kbps", Type::Int32, Apply::Rebuild,

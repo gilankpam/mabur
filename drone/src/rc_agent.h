@@ -37,6 +37,10 @@ struct AppliedOp {
   double fec_ov_enh = 2.0;
   std::array<bool, 2> shed = {false, false};
   uint64_t generation = 0;
+  // The fewest repairs a frame gets: the packets one aggregate holds at
+  // this rung (0 at a rung that flies singles), so a frame survives the
+  // loss of any one transmission at every rung.
+  int min_repairs = 0;
 
   // Probe stream: the RCF's probe_profile byte as received
   // (kNoProbeProfile = no stream) and the resolved TX spec for it — same
@@ -81,7 +85,6 @@ class Actuator {
   // the rest of the flight (the waybeam-wedge failure mode, in-process
   // edition — memory: waybeam-bitrate-wedge).
   virtual bool set_bitrate_kbps(int) = 0;
-  virtual bool set_roi_qp(int) = 0;
   // Low-power mode: the encoder's frame rate. Same
   // contract as set_bitrate_kbps -- true iff the encoder took it; RcAgent
   // latches commanded_fps_ only on true and retries otherwise.
@@ -644,9 +647,8 @@ class RcAgent {
   bool have_last_bitrate_ = false;
   uint64_t last_bitrate_eval_ms_ = 0;
   bool have_last_bitrate_eval_ = false;
-  bool roi_low_ = false;
-  // Set by run_bitrate_policy() whenever one of its three encoder verbs --
-  // set_fps() (low-power mode only), set_bitrate_kbps() or set_roi_qp() --
+  // Set by run_bitrate_policy() whenever one of its encoder verbs --
+  // set_fps() (low-power mode only) or set_bitrate_kbps() --
   // returns false, cleared when all of them are in the state the policy
   // wants. Drives the per-tick retry half of the periodic re-assert (see
   // kReassertMs / tick()).
@@ -694,6 +696,7 @@ class RcAgent {
   void apply_ladder_op(const std::array<rc::LayerTxSpec, 2>& ladder,
                         double ov_base, double ov_enh, uint8_t probe_profile);
   void reapply_with_shed();
+  void publish_op_();
   void run_bitrate_policy(uint64_t now_ms, bool force);
   void run_congestion_guard(uint64_t now_ms, const RadioHealth& health);
   rc::DiscAck make_disc_ack(uint32_t vrx_nonce, uint32_t vtx_nonce, uint8_t flags, uint16_t seq) const;

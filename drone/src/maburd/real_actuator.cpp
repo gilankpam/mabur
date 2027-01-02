@@ -124,22 +124,6 @@ bool RealActuator::set_bitrate_kbps(int k) {
   return true;
 }
 
-bool RealActuator::set_roi_qp(int q) {
-  last_roi_qp = q;
-  if (dry_run) {
-    std::fprintf(stderr, "[dry-run] set_roi_qp(%d)\n", q);
-    return true;
-  }
-#ifdef MABUR_HAVE_VENC
-  if (venc_set_roi_qp(q) != 0) {
-    ++venc_verb_failures;
-    std::fprintf(stderr, "venc: set_roi_qp(%d) FAILED (retry next tick)\n", q);
-    return false;
-  }
-#endif
-  return true;
-}
-
 bool RealActuator::set_fps(int f) {
   if (dry_run) {
     std::fprintf(stderr, "[dry-run] set_fps(%d)\n", f);

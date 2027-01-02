@@ -7,7 +7,7 @@ namespace mabur {
 // every armed tick re-applies it. The first tick after it clears must
 // re-apply the current op's overheads exactly once, because clearing has NO
 // bounded re-assert to fall back on -- run_bitrate_policy's 5 s reassert
-// (kReassertMs) only re-sends the bitrate/roi_qp verbs and never touches the
+// (kReassertMs) only re-sends the bitrate verb and never touches the
 // UEP layers' overhead, so without this the encoder would stay pinned at the
 // last override value until the next genuine op change.
 class OvOverrideEdge {

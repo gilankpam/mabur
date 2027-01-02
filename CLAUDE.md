@@ -92,7 +92,7 @@ Two kinds of doc, two rules:
 
 | If the task touches… | Read |
 |---|---|
-| ladder rungs, promote/demote, s3 probes, fade, attribution, RCF drain, RcAgent's encoder verbs + IDR pacing | `docs/link-adaptation.md` |
+| ladder rungs, promote/demote, fade, attribution, RCF drain, RcAgent's encoder verbs + IDR pacing | `docs/link-adaptation.md` |
 | the disarmed low-power mode, arm state over MSP, the live fps verb | `docs/link-adaptation.md` ("Low-power (disarmed) mode") |
 | the GS itself: sideport, maburtop, session logs, ausniff, player OSD/DVR, colortrans, channel selection and in-flight hops, `ChannelCore`, live GS config, the goggles menu, the web GS / spotter, the OPi Zero 2W, the CPE510 relay | mabur-ground's `CLAUDE.md` and `docs/` (`../mabur-ground/`) |
 | comparing recordings, metric scales, removed sideport keys, "why do these two flights disagree" | `docs/data-provenance.md` |

@@ -78,7 +78,8 @@ void SwEncoder::begin_frame(size_t n_syms, size_t hold_syms, int frame_no, size_
                 n_syms <= static_cast<size_t>(cfg_.window);
   if (frame_info_) {
     const double total = credit_ + static_cast<double>(n_syms) * cfg_.overhead;
-    const size_t r = total > 1e-9 ? static_cast<size_t>(std::ceil(total - 1e-9)) : 0;
+    size_t r = total > 1e-9 ? static_cast<size_t>(std::ceil(total - 1e-9)) : 0;
+    if (cfg_.overhead > 0.0) r = std::max(r, static_cast<size_t>(std::max(cfg_.min_repairs, 0)));
     frame_no_ = static_cast<uint16_t>(frame_no);
     frame_n_ = static_cast<uint8_t>(n_syms);
     frame_r_ = static_cast<uint8_t>(

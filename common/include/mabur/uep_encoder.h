@@ -100,6 +100,9 @@ class UepEncoder {
   // debug-HTTP override's knob).
   void set_layer_overhead(int stream_id, double ov);
 
+  // The fewest repairs a frame of either layer gets (SwConfig::min_repairs).
+  void set_min_repairs(int n);
+
   void set_shed(int stream_id, bool shed);
 
   // Install/clear the source-envelope tap (see UepSourceTap).

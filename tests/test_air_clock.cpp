@@ -22,7 +22,7 @@ struct Run {
 };
 Run drive(bool keep_enh) {
   AirClock c;
-  c.set_rates(19.5, 19.5, 0.0, 0);
+  c.set_rates(19.5, 19.5, 0.0);
   c.book(0, kIdrBytes, 0);
   Run r;
   for (int k = 1; k <= 100; ++k) {
@@ -39,7 +39,7 @@ Run drive(bool keep_enh) {
 
 TEST(air_clock_idr_books_120ms_at_rung2) {
   AirClock c;
-  c.set_rates(19.5, 19.5, 0.0, 0);
+  c.set_rates(19.5, 19.5, 0.0);
   CHECK(c.backlog_us(0) == 0);
   c.book(0, kIdrBytes, 0);
   const uint32_t b = c.backlog_us(0);
@@ -66,7 +66,7 @@ TEST(air_clock_worked_example_enh_dropped_drains_in_17_periods) {
 
 TEST(air_clock_leaks_to_zero_and_restarts_from_now) {
   AirClock c;
-  c.set_rates(19.5, 19.5, 0.0, 0);
+  c.set_rates(19.5, 19.5, 0.0);
   c.book(0, 1000, 0);                 // 410 µs
   CHECK(c.backlog_us(0) == 410);
   CHECK(c.backlog_us(10000) == 0);    // idle past free_at: clamped, no debt
@@ -76,28 +76,28 @@ TEST(air_clock_leaks_to_zero_and_restarts_from_now) {
 
 TEST(air_clock_reprices_only_later_bodies) {
   AirClock c;
-  c.set_rates(52.0, 52.0, 0.0, 0);   // 0.1538 µs/B
+  c.set_rates(52.0, 52.0, 0.0);   // 0.1538 µs/B
   c.book(0, 10000, 0);                    // 1538 µs
-  c.set_rates(6.5, 6.5, 0.0, 0);     // demote to 1.2308 µs/B
+  c.set_rates(6.5, 6.5, 0.0);     // demote to 1.2308 µs/B
   c.book(0, 10000, 0);                    // +12308
   const uint32_t b = c.backlog_us(0);
   CHECK(b >= 13840 && b <= 13850);
 }
 
-TEST(air_clock_efficiency_and_body_us_scale_the_cost) {
+TEST(air_clock_efficiency_scales_the_cost) {
   AirClock c;
-  c.set_rates(9.75, 9.75, 0.0, 100);   // half the rate (delivered), +100 µs per body
-  c.book(0, 1000, 1);                       // 1000 × 0.8205 + 100 = 920.5 -> 921
+  c.set_rates(9.75, 9.75, 0.0);   // half the rate (delivered)
+  c.book(0, 1000, 1);             // 1000 × 0.8205 = 820.5
   const uint32_t b = c.backlog_us(0);
-  CHECK(b >= 920 && b <= 921);
+  CHECK(b >= 820 && b <= 821);
 }
 
 TEST(air_clock_probe_uses_probe_rate_and_ignores_unknown_rate) {
   AirClock c;
-  c.set_rates(19.5, 19.5, 0.0, 0);   // probe off: rate 0
+  c.set_rates(19.5, 19.5, 0.0);   // probe off: rate 0
   c.book(0, 1000, AirClock::kProbeSid);
   CHECK(c.backlog_us(0) == 0);            // not booked
-  c.set_rates(19.5, 19.5, 6.5, 0);   // probe at mcs0
+  c.set_rates(19.5, 19.5, 6.5);   // probe at mcs0
   c.book(0, 1000, AirClock::kProbeSid);   // 1231 µs
   const uint32_t b = c.backlog_us(0);
   CHECK(b >= 1230 && b <= 1232);
@@ -107,9 +107,8 @@ TEST(air_clock_probe_uses_probe_rate_and_ignores_unknown_rate) {
 
 TEST(air_clock_backlog_saturates_u32) {
   AirClock c;
-  c.set_rates(19.5, 19.5, 0.0, 4000000000u);   // absurd body_us
-  c.book(0, 1, 0);
-  c.book(0, 1, 0);                                  // ~8e9 µs ahead
+  c.set_rates(0.001, 0.001, 0.0);   // 8000 µs per byte
+  c.book(0, 1000000, 0);            // 8e9 µs ahead
   CHECK(c.backlog_us(0) == 0xFFFFFFFFu);
 }
 
@@ -119,7 +118,7 @@ TEST(air_clock_backlog_saturates_u32) {
 // the race the lock closes).
 TEST(air_clock_book_is_safe_from_two_threads) {
   AirClock c;
-  c.set_rates(19.5, 19.5, 0.0, 0);
+  c.set_rates(19.5, 19.5, 0.0);
   std::thread t([&] { for (int i = 0; i < 10000; ++i) c.book(1000 + i, 1400, 0); });
   uint64_t seen = 0;   // consumed, so the reads cannot be optimized away
   for (int i = 0; i < 10000; ++i) seen += c.backlog_us(1000 + i);
@@ -134,8 +133,8 @@ TEST(air_clock_backlog_is_bounded_by_what_the_queue_holds) {
   constexpr size_t kBody = 1328;
   AirClock bounded(256);
   AirClock unbounded;
-  bounded.set_rates(5.72, 5.72, 0.0, 0);
-  unbounded.set_rates(5.72, 5.72, 0.0, 0);
+  bounded.set_rates(5.72, 5.72, 0.0);
+  unbounded.set_rates(5.72, 5.72, 0.0);
   // Overload: 100 000 bodies pushed at once, most of them dropped by the queue.
   for (int i = 0; i < 100000; ++i) {
     bounded.book(0, kBody, 0);
@@ -153,8 +152,8 @@ TEST(air_clock_bound_leaves_a_backlog_under_it_alone) {
   constexpr size_t kBody = 1328;
   AirClock bounded(256);
   AirClock unbounded;
-  bounded.set_rates(5.72, 5.72, 0.0, 0);
-  unbounded.set_rates(5.72, 5.72, 0.0, 0);
+  bounded.set_rates(5.72, 5.72, 0.0);
+  unbounded.set_rates(5.72, 5.72, 0.0);
   for (int i = 0; i < 200; ++i) {
     bounded.book(0, kBody, 0);
     unbounded.book(0, kBody, 0);
@@ -165,7 +164,7 @@ TEST(air_clock_bound_leaves_a_backlog_under_it_alone) {
 TEST(air_clock_a_probe_body_does_not_pull_the_bound_in) {
   constexpr size_t kBody = 1328;
   AirClock c(256);
-  c.set_rates(5.72, 5.72, 65.0, 0);
+  c.set_rates(5.72, 5.72, 65.0);
   for (int i = 0; i < 1000; ++i) c.book(0, kBody, 0);
   const uint32_t full = c.backlog_us(0);
   c.book(0, 64, AirClock::kProbeSid);

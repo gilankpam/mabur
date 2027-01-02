@@ -116,12 +116,9 @@ void FramePipeline::track_vanish(const VencFrameMeta& meta, bool meta_idr,
         }
         vanished_base_ += static_cast<uint64_t>(base);
         vanished_enh_ += static_cast<uint64_t>(k - base);
-        if (base > 0) {
-          if (have_last_idr_ && now_ms - last_idr_ms_ < kSelfIdrGuardMs)
-            ++self_idr_refused_;  // likely IDR-burst-caused: see header
-          else
-            self_idr_pending_ = true;
-        }
+        // Likely IDR-burst-caused: see header.
+        if (base > 0 && have_last_idr_ && now_ms - last_idr_ms_ < kSelfIdrGuardMs)
+          ++self_idr_refused_;
       } else {
         // Normal-looking step: feed the period EMA (alpha 1/8). Before the
         // first sample this seeds directly — if that first delta was itself a
@@ -137,11 +134,9 @@ void FramePipeline::track_vanish(const VencFrameMeta& meta, bool meta_idr,
   prev_pts_ = meta.pts;
   prev_enhance_ = meta_enhance;
   have_prev_pts_ = true;
-  // AFTER detection, deliberately: an IDR arriving right behind a hole heals
-  // that hole, so it clears the latch the same call — and its timestamp
-  // guards the NEXT event, not this one.
+  // AFTER detection, deliberately: this IDR's timestamp guards the NEXT
+  // event, not this one.
   if (meta_idr) {
-    self_idr_pending_ = false;
     have_last_idr_ = true;
     last_idr_ms_ = now_ms;
   }

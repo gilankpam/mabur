@@ -22,28 +22,55 @@ The nominal `len·(1+ov)` term underestimates real air at large frames:
 header and fragment framing and repair rounding measured a reproducible ~2×
 gain error in the open-loop model
 (`docs/findings/2026-08-29-airtime-balance-spike.md`), and framing excess
-runs ~5 % at large frames, more as frames shrink. Nothing compensates for
-it at run time; `encoder.airtime_budget` absorbs it (§7: real
-time-occupancy ≈ budget × ~1.16, more on small frames).
+runs ~5 % at large frames, more as frames shrink. The bitrate formula
+below counts it from a model of the sender, not from a measurement.
 
 ### The encoder bitrate formula
 
 `RcAgent::run_bitrate_policy` (`drone/src/rc_agent.cpp`) sets the
 encoder's rate from the applied op:
 
-    kbps = 1000 · airtime_budget / [ f0·(1+ov_base)/rate_b + (1−f0)·(1+ov_enh)/rate_e ]
+    kbps = the highest bitrate with  video_air_share(kbps) ≤ airtime_budget
 
-- `rate_b`, `rate_e` = `delivered_mbps(ladder[0])`, `delivered_mbps(ladder[1])`
-  — the nominal PHY rate × `air_clock.efficiency_<bw>[mcs]`
-  (`drone/src/air_rate.h`, §7). Both layers fly the op's MCS, so the two
-  rates are equal; the formula keeps two terms because base and enh carry
-  different overhead.
+`video_air_share` (`drone/src/air_rate.h`) is the share of the air the
+video takes as the sender really spends it. Per layer (base `f0` of the
+bytes, enh the rest; each layer is every other frame, so `fps/2` frames a
+second):
+
+    len   = mean frame bytes of the layer = kbps·125·share / (fps/2)
+    n     = len / 1376 + 0.5          packets (a frame is cut into
+                                      ceil(len/1376) equal-size packets)
+    r     = max(n·ov + 0.5, floor)    repairs (ceil(n·ov) per frame, and
+                                      at least the rung's repair floor, §2)
+    air   = (fps/2) · (n + r) · packet_air(len/n + 29)
+
+plus one probe packet after every frame:
+
+    probe = fps · packet_air(1405)    at the next MCS up, same width
+
+`packet_air(bytes)` is the packet's bytes at the nominal PHY rate plus a
+fixed per-packet cost: what a full 1405-byte packet loses between the
+nominal rate and `delivered_mbps` (nominal ×
+`air_clock.efficiency_<bw>[mcs]`, §7). The efficiency tables are measured
+with full-size packets, and the loss they measure (preamble, gaps, backoff)
+is per packet, so a short packet pays all of it. The 29 bytes are the
+packet header (21) and the fragment framing (8). The share only grows with
+the bitrate, so the answer is found by bisection.
+
+- Both layers fly the op's MCS; the two terms differ by their share of the
+  bytes and their overhead.
 - `ov_base`, `ov_enh` = the commanded per-rung pair from the RCF (§2), or
   the debug-HTTP `ov_base_pct`/`ov_enh_pct` override while both are set.
 - `f0` = `kShareBase` = **0.60**, a fixed base byte share (the median of
-  flight-0000; on an equal pair the term cancels exactly).
-- `airtime_budget` = `encoder.airtime_budget`, (0, 1], bundle **0.65** — a
-  fraction of the link's *delivered* capacity.
+  flight-0000).
+- `fps` = the frame rate the drone commands: `venc.fps`, or
+  `low_power.fps` while the low-power mode is active.
+- `airtime_budget` = `encoder.airtime_budget`, (0, 1], default **0.70**:
+  the share of the air the video takes, with its repairs, packet overhead
+  and probe. The rest is what the GS uplink, MSP and re-sends have.
+- The probe is counted whether or not the GS commands one. The target is
+  a function of the operating point and the frame rate alone, so a probe
+  coming and going writes no bitrate (every write costs a keyframe).
 - The result is clamped to `[encoder.bitrate_min_kbps,
   encoder.bitrate_max_kbps]`, capped at `low_power.bitrate_kbps` while the
   low-power mode is active (`docs/link-adaptation.md`), and rounded to
@@ -103,7 +130,7 @@ enforced — the base layer is the one every frame depends on; bundle
 drone applies it directly to the two `UepEncoder` layers
 (`set_layer_overhead`, no per-frame redistribution). A pinned link uses
 `link.static_overhead_base` / `static_overhead_enh`; before the first op
-arrives the drone runs both layers at `fec.base_overhead` (0.5). The
+arrives the drone runs both layers at overhead 0.5 (not a setting). The
 values are actual overhead (0.5 = +50 % repair bytes).
 
 The pair is a jitter trade (§1): any base/enh difference is a
@@ -142,6 +169,19 @@ frame and leave together right behind its last source:
 - **Repair count.** `ceil(n × ov)`, at most what the code can build. The
   rounding is not carried into another frame, and there is no separate tail
   repair.
+- **Repair floor.** At a rung that aggregates (§7) a frame gets at least
+  `ampdu.max_num` repairs (6): as many as one aggregate holds packets. A
+  frame then survives the loss of any one transmission at every rung: one
+  packet where the rung flies singles (`ceil(n × ov)` is at least 1), one
+  aggregate where it aggregates. Without the floor an enh frame of fewer
+  than 21 packets has fewer than 6 repairs at overhead 0.25, and one lost
+  aggregate takes it whole. `RcAgent` sets the floor with every op
+  (`AppliedOp::min_repairs`, `SwConfig::min_repairs`); the GS reads each
+  frame's repair count from its packets, so nothing there follows it. The
+  bitrate formula counts the floor (§1): it costs bitrate only where frames
+  are small: about 2 % at MCS 4 / 20 MHz and MCS 2 / 40 MHz at 60 fps
+  (7 % at 90 fps, 12 % at 120 fps), 3 / 7 % one rung up at 90 / 120 fps,
+  and nothing above that.
 - **The code.** A systematic Reed-Solomon code over GF(256), built with an
   additive FFT (`common/src/rs_fft.cpp`) on the hot thread as the part ends.
   Any `n` of the part's packets rebuild it. Its cost grows with
@@ -218,8 +258,7 @@ their variance into jitter. Knobs, in order of proven usefulness:
   keyframe per transition, refined by the following P frames. Bench
   records: `docs/findings/2026-09-06-iqp-cap.md`,
   `docs/findings/2026-08-29-airtime-model-history.md`.
-- **`venc.superframe_p_pct`** (config, 0=off — the code default; bundle
-  **200**; also volatile via `:8301 POST /venc/set?superframe_p_pct=N`,
+- **`venc.superframe_p_pct`** (config, default **200**, 0=off; also volatile via `:8301 POST /venc/set?superframe_p_pct=N`,
   100..1000) programs `MI_VENC_SetSuperFrameCfg` REENCODE with a
   **P-frame** bit threshold of N % of the rung's per-frame budget
   (kbps×1024/(fps×8)), re-derived on every bitrate write; I stays
@@ -378,18 +417,19 @@ the cost is zero.
   nominal × `air_clock.efficiency_<bw>[mcs]`** (`drone/src/air_rate.h`),
   never the nominal rate alone. The config is one 8-entry per-MCS table
   per width (`docs/bw40.md`); absent = all ones = nominal.
-  `encoder.airtime_budget` is therefore a fraction of measured capacity.
-  Real time-occupancy ≈ budget × ~1.16 (header and fragment framing ~1.09-1.14
-  plus probe and MSP, none of them in the formula), so the default 0.65 aims
-  at about 75 % of the air at every rung. The gap between a bench table (no GS
-  uplink) and the flight-fitted value is the RCF/telemetry slot share; it
-  sits inside that ~1.16, not in the table.
-- **Small frames take more.** The repair count is rounded up per frame, and
-  the formula does not count that. The excess grows as frames get smaller (low
-  rate, high fps). Video alone at 20 MHz MCS 0 is about 69 / 70 / 78 % of
-  delivered capacity at 60 / 90 / 120 fps; from MCS 1 up, and at 40 MHz, it is
-  70-72 %. These are computed (overheads 0.5 / 0.25, base 60 % of the bytes,
-  frame sizes ±10 %), not measured on air.
+  `encoder.airtime_budget` is a share of real air time: the formula (§1)
+  counts the packet headers, the per-packet cost, the repair rounding and
+  the probe, so the default 0.70 is the same share at every rung and frame
+  rate. MSP and the GS uplink are outside it. The gap between a bench table
+  (no GS uplink) and the flight-fitted value is the RCF/telemetry slot
+  share; it is not in the table.
+- **Small frames leave less bitrate.** The per-frame costs (a repair count
+  rounded up, a probe, a header on every packet) weigh more as frames get
+  smaller, so the same share holds less video at a low rung and at a high
+  frame rate. At 20 MHz with overheads 0.5 / 0.25 and the default tables the
+  formula gives about 18600 kbps at MCS 5 and 2500 / 2250 / 2050 kbps at
+  MCS 0 for 60 / 90 / 120 fps. Bytes × (1 + overhead) alone would put
+  2800 kbps on MCS 0 at every frame rate, which is 78 / 83 / 89 % of the air.
 - **The tables are measured per unit.** `maburcal`'s capacity sweep
   (`docs/calibration.md`) saturates the air at each (MCS, width) for 2 s
   with production-sized frames, the production power and the production

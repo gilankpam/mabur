@@ -209,7 +209,7 @@ quoted string).
 | 2 | `VENC_MODE` | `venc.fps` + `venc.size` + `venc.binning` | Str | rebuild | Camera frame rate, encoder size and sensor readout, `<fps>@<WxH>/binned\|native`; the rate and readout pick the sensor mode and the size must fit it |
 | 3 | `VENC_SLICES` | `venc.slices` | Int32 | rebuild | H.265 row slices on the link channel; 1 disables slice salvage |
 | 4 | `ENC_BITRATE_MAX` | `encoder.bitrate_max_kbps` | Int32 | knob | Bitrate ceiling, kbps |
-| 5 | `ENC_AIRTIME` | `encoder.airtime_budget` | Real32 | knob | Share of the link's real capacity the video may use |
+| 5 | `ENC_AIRTIME` | `encoder.airtime_budget` | Real32 | knob | Share of the air the video takes, with repairs, packet overhead and probe |
 | 6 | `REC_ENABLE` | `record.enable` | Bool | rebuild | Enable the onboard microSD recorder |
 | 7 | `REC_BITRATE` | `record.bitrate_kbps` | Int32 | rebuild | Constant bitrate of the onboard recording |
 | 8 | `REC_FPS` | `record.fps` | Int32 | rebuild | Onboard recording frame rate, at most the camera's fps |

@@ -2,7 +2,7 @@
 
 How maburgs decides the operating point and how maburd acts on it. Covers
 the measured-loss ladder, the probe-stream promote gate, transition
-attribution, the fade regime and its predictive RF trigger, the drone-side
+attribution, the fade regime, the drone-side
 sheds, the RCF drain, and RcAgent's encoder verbs.
 
 Before comparing two recordings from different dates, read
@@ -49,7 +49,7 @@ link.ladder` rebuilds `LadderController` inside the session
 rung's `{mcs, bw}` is looked up in the new ladder and restored to that
 index when present, else the link falls back to rung 0 rather than index
 past the end of a shorter ladder. The re-entry is the hop restore's
-(direct, no probation, the s3 settle window opened) but its ctl event
+(direct, no probation, the enh settle window opened) but its ctl event
 reason is `ladder_swap`, not `hop_restore`. The new controller keeps the
 old one's last feedback time, so a kept rung above 0 is not dropped by the
 feedback timeout on the next tick. A hop verdict frozen at the swap has
@@ -70,10 +70,10 @@ differ from commanded. Telem carries no applied-overhead echo, so the GS
 cannot see an armed override. maburtop's `_ov_cmd_cell` shows the commanded
 pair only.
 
-Vocabulary: "s1" and "s3" in config keys, demote-input names and ctl-log
-reason strings (`s3_settle_ms`, `s3_residual`, `s3_util`) mean sid 0 (BASE)
-and sid 1 (ENH). The names were kept rather than renamed (see
-[`gs/src/ctl_log.h`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/ctl_log.h)'s ctllog 7 note). The enh layer always rides the op MCS.
+Vocabulary: "base" and "enh" in config keys, demote-input names and ctl-log
+reason strings (`enh_settle_ms`, `enh_residual`, `enh_util`) mean sid 0 (BASE)
+and sid 1 (ENH). Recordings before `ctllog 14` and older settings files call
+them "s1" and "s3". The enh layer always rides the op MCS.
 The candidate-MCS canary is the separate probe stream (sid 5, below).
 
 ## RCF slotting
@@ -159,10 +159,10 @@ always win. There is no probe state machine to abort.
 
 **Gate inputs.**
 - **Loss.** `u_probe` is the probe stream's union loss over a 500 ms
-  `S1LossWindow`, scored against the CANDIDATE rung's enh budget
+  `LossWindow`, scored against the CANDIDATE rung's enh budget
   (`budget_enh_for(idx + 1)`), never the current rung's.
 - **Threshold.** A sample is Clean at `u_probe <= link.probe.max_util`.
-  When the key is absent, the threshold is `down_util`.
+  A settings file that leaves the key out gets 0.05.
 - **Sample floor.** A sample needs at least 4 expected probes to count. It
   is not a setting.
 - **Silence.** With no usable sample for `link.probe.silence_ms`, the gate
@@ -223,14 +223,21 @@ A body the drone's TxQueue throws away before sending therefore looks
 exactly like an RF loss, and the ladder would demote for it.
 
 `RcAgent::run_congestion_guard` therefore sheds the enh layer when the
-TxQueue is at or past **half its cap**:
+TxQueue is at or past **half its cap**, or holds **twice
+`air_clock.shed_ms` of air** (50 ms by default), whichever comes first:
 - It is level-triggered, sampled on the agent tick, and reads
   `RadioHealth::txq_depth`/`txq_cap` (`kTxqShedNum/kTxqShedDen` = 1/2 in
   `drone/src/rc_agent.cpp`).
+- The air a queue holds is its depth × one full packet's air time at the
+  rung in force (`packet_air_s`, `drone/src/air_rate.h`). Half the cap is
+  17 ms of air at MCS 5 / 40 MHz and 240 ms at MCS 0 / 20 MHz, so the time
+  bound is the one that acts below about 29 Mb/s delivered (MCS 0-3 at
+  20 MHz, MCS 0-1 at 40 MHz). `air_clock.shed_ms` 0 leaves the depth rule
+  alone.
 - It also fires on a USB-failure trigger.
 - The shed is applied at the UEP encoder before anything is queued, so
   there is no frame id and no expected symbol. The GS sees enh silence,
-  which `s3_usable()` treats as no information, not loss.
+  which `enh_usable()` treats as no information, not loss.
 - Recovery is a 2 s clean window per shed level.
 - Telem flags bit4 → sideport `drone.congestion_shed`; maburtop shows
   `CONG`.
@@ -245,7 +252,7 @@ is done. Flight record of the cascade that motivated the shed:
 the TxQueue pop where the congestion shed cannot see it.
 
 **Pricing.** Every body pushed to the TxQueue books
-`bytes × 8 / (phy_rate(layer) × air_clock.efficiency_<bw>[mcs]) + air_clock.body_us`
+`bytes × 8 / (phy_rate(layer) × air_clock.efficiency_<bw>[mcs])`
 on a virtual air clock.
 - `efficiency_20`/`efficiency_40` are per-MCS tables of bench-measured
   delivered/nominal rate (`drone/src/air_rate.h`). `run_bitrate_policy`
@@ -264,8 +271,8 @@ arrival and stamped on the AU's bodies (the header's `air_ms`, carried into
 the enh AU is dropped in `FramePipeline` before a frame id exists. That
 leaves no id gap, and base AUs are never dropped. A dropped AU never goes
 on air, so no probe trails it.
-- **Defaults.** `shed_ms` 0 (the code default) is observe-only. The bundle
-  ships **`shed_ms = 25`**, so the gate is armed in production.
+- **Defaults.** `shed_ms` is **25**, so the gate is armed. 0 is
+  observe-only.
 - **Budget pairing.** The gate is calibrated together with
   `encoder.airtime_budget`. With the budget too high, the model runs near
   100 % utilisation and the gate turns into a steady-state enh throttle.
@@ -283,9 +290,9 @@ how to see it now.
 never closes there.
 
 Ladder-side, this is the same contract as the congestion shed: enh silence
-is NoInfo to `s3_usable()` and the probe gate, never loss. It ORs with, and
-never touches, `failsafe_shed_` / `shed_level_`. `efficiency` and `body_us`
-are calibration knobs, fitted with mabur-ground's [`tools/bench/airdrain.py`](https://github.com/gilankpam/mabur-ground/blob/master/tools/bench/airdrain.py) `--model`.
+is NoInfo to `enh_usable()` and the probe gate, never loss. It ORs with, and
+never touches, `failsafe_shed_` / `shed_level_`. `efficiency` is
+the calibration, fitted with mabur-ground's [`tools/bench/airdrain.py`](https://github.com/gilankpam/mabur-ground/blob/master/tools/bench/airdrain.py) `--model`.
 Flight record and the budget/efficiency fit:
 `docs/findings/2026-09-06-air-clock-flight.md`.
 
@@ -293,54 +300,81 @@ Flight record and the budget/efficiency fit:
 
 `LadderController::update()` checks in this order (a spec contract):
 1. **Starved.** No video for `starved_confirm_ms` → straight to rung 0.
-2. **s1 residual.** Base post-FEC loss > 0 → instant demote.
+2. **Base residual.** Base post-FEC loss > 0 → instant demote.
 3. **Fade predict.** See the next section.
-4. **s3 residual.** Enh post-FEC loss > 0 while s3 is live → instant
+4. **Enh residual.** Enh post-FEC loss > 0 while enh is live → instant
    demote.
-5. **s1 util.** `u = pre_fec_loss / budget_base()` over `down_util`, held
+5. **Base util.** `u = pre_fec_loss / budget_base()` over `down_util`, held
    for the confirm window.
-6. **s3 util.** `u3` over `s3_down_util`, held for the confirm window.
+6. **Enh util.** `u_enh` over `enh_down_util`, held for the confirm window.
 7. **Promote.** Clean margin and the probe gate.
 
 The residual demotes ignore `min_between_changes_ms`. During probation, a
 util excess demotes at once (reason `probation`). A residual or util
-demote from a rung on probation books a penalty; a fade demote does not. A sample with `sample_valid = false` decides
+demote from a rung on probation books a penalty. A sample with `sample_valid = false` decides
 nothing and does not count as feedback; `feedback_timeout_ms` covers that
 case.
 
-**Inputs.**
+**Inputs.** With `link.exact_loss` (the default) every loss number below
+comes from the loss record
+([`gs/src/frame_ledger.h`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/frame_ledger.h),
+`docs/fec-nack.md` "when a packet is lost"), booked when the send order
+settles a packet, which is within a millisecond of the next packet heard at
+any rung and frame rate:
+- **Residual** is the undelivered sources of dead frames over the sources of
+  settled frames, each layer from its own frames. A frame no card heard any
+  packet of is dead too, with all its sources lost. A re-send does not take
+  the loss back.
+- **Util** is pre-FEC packet loss: every settled packet of the layer,
+  repairs included, and the ones no card delivered.
+- **Current rung only.** A frame heard at another MCS than the one now
+  commanded was sent before the last change took effect; its packets and
+  sources are left out of the four decision windows.
+- **At least 100 packets.** The two util ratios are taken over at least 100
+  packets (not a setting): a window holding fewer is read as if the missing
+  ones had arrived. One lost packet moves a reading by at most 1 % at any
+  rung and frame rate, and the first packets after a rung change cannot
+  read as heavy loss. Residual is not a ratio input: any dead frame counts.
+
+Without `link.exact_loss`, or with a relay card, the numbers come from the
+decoder's own counters, which wait for a packet count:
 - **Residual inputs** are post-FEC abandonment (`syms_abandoned`, via
-  [`gs/src/ladder_residual.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/ladder_residual.cpp)): base only for s1, enh for s3. A symbol
+  [`gs/src/ladder_residual.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/ladder_residual.cpp)), each layer from its own stream. A symbol
   filled by a NACK retransmit still counts as abandoned, so the ladder sees
   the loss even when the video does not (`docs/fec-nack.md`).
 - **Util inputs** are pre-FEC source-symbol loss booked at ARRIVAL by
   `SwDecoder`'s `mabur::ArrivalTracker`. Each source seq is booked once,
   when it crosses a settle line 48 packets behind the newest seq heard (not a
   setting). Expected comes from the sequence advance,
-  arrived means heard. These feed 500 ms `S1LossWindow`s (`s1_loss_cur`,
-  `s3_loss_cur`). Arrival booking keeps the denominator independent of
+  arrived means heard. These feed 500 ms `LossWindow`s (`base_loss_cur`,
+  `enh_loss_cur`). Arrival booking keeps the denominator independent of
   decoder progress after a re-key, so a post-promote window cannot read a
   near-empty bucket as 100 % loss.
-- **s3 liveness.** s3 is live only with at least 13 expected enh packets
-  (not a setting) in the
-  window, and only after `s3_settle_ms`
-  (default 300) has passed since the last transition. Enh silence (a shed,
-  the air gate) is therefore no information, not loss.
 
-**Loss rules.** Four settings, all on by default, act on a lost frame when it
+
+Either way:
+- **Enh liveness.** Enh is live only with at least 13 expected enh packets
+  (not a setting) in the
+  window, and only after `enh_settle_ms`
+  (default 300) has passed since the last transition. With `link.exact_loss`
+  a transition that changed the MCS has no such wait: the loss is known to
+  be the new rung's, so a promote that kills an enhance frame steps back
+  down at once. Enh silence (a shed, the air gate) is therefore no
+  information, not loss.
+
+**Loss rules.** Two settings, both on by default, act on a lost frame when it
 is known to be lost instead of when a timer or a counter window says so. Loss
 comes from the send order (`docs/fec-nack.md` "when a packet is lost"). A
-receiver with a relay card runs with all four off.
+receiver with a relay card runs with both off.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `link.exact_loss` | `true` | A dead frame is the ladder's loss. A dead base frame puts at least 0.001 into the s1 residual and a dead enhance frame counts for `enh_lost_demote`, each at the next ladder step. Only a frame heard at the MCS now commanded counts: one sent at another rate left before the last change took effect. Also drives the re-send request and the enhance skip. |
-| `link.enh_lost_demote` | `true` | A lost enhance frame puts at least 0.001 into the s3 residual, so the ladder steps down (cause 4 above) without waiting for its packets to pass the decoder's horizon. Without `link.exact_loss` it needs `video.enh_skip_ms` ≥ 1. |
-| `link.decide_on_loss` | `true` | The ladder step for a newly lost frame runs at once, at most one per 10 ms, instead of at the next `link.feedback_ms`. Once per loss. The command still waits for its slot. |
-| `video.enh_skip_ms` | `8` | Gives up an enhance frame that cannot complete, and the rest of its group with it, so the next base frame is not held behind it. With `link.exact_loss` the frame goes when it is dead, and any value from 0 up means the same. Without it, this many ms after a later frame started to arrive; 0 is off. |
+| `link.exact_loss` | `true` | The loss record is the receiver's one loss source. The ladder's windows read it (Inputs above). A dead base frame puts at least 0.001 into the base residual and a dead enhance frame counts for `enh_lost_demote`; only a frame heard at the MCS now commanded counts. The ladder step for a newly lost frame runs at once, at most one per 10 ms, instead of at the next `link.feedback_ms`, once per loss; the command still waits for its slot. The re-send request lists what the record's dead base frames are short of. An enhance frame that is dead, or proven missing, is given up at once and the rest of its group with it; a base frame too when `link.nack` is off. A frame that can still heal is kept while video keeps arriving. The decoder keeps a frame's packets for as long as the frame is on the record (64 frames). |
+| `link.enh_lost_demote` | `true` | A lost enhance frame puts at least 0.001 into the enh residual, so the ladder steps down (cause 4 above) at once. Without `link.exact_loss` the frame is lost at its gap timeout. |
 
 **Transition attribution.** Every loss counter is split into current-rung
-and pre-transition (stale) parts by a per-stream watermark in
+and pre-transition (stale) parts: with `link.exact_loss` by the MCS each
+frame was heard at, otherwise by a per-stream watermark in
 symbol-sequence space. The RX PHY rate is the generation boundary, and the
 mark is set by `UepDecoder::mark_transition`. All four demote inputs read
 the current-only side, so a rung change's own FEC debris cannot fire a
@@ -355,14 +389,18 @@ follow-up demote. This is unconditional; there is no config switch.
 (mcs, bw, or base overhead), `TransitionEdge::on_tick` does three things
 (pinned by [`tests/test_transition_edge.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/tests/test_transition_edge.cpp)):
 1. Marks the decoder's per-sid watermark.
-2. **Settle-blanks both residual decision windows** (`s1_resid_cur`,
-   `s3_resid_cur`) for `kResidSettleMs` = 150 ms. Abandonment books about
+2. **Settle-blanks both residual decision windows** (`base_resid_cur`,
+   `enh_resid_cur`) for `kResidSettleMs` = 150 ms. Abandonment books about
    80 ms late, and an A-MPDU burst can kill the old-rate tail above the
    watermark. Without the blank, loss that already produced a demote would
    re-fire the instant path on every tick. The blank both clears the window
    and swallows deltas booked during the settle. 150 ms is one 50 ms
-   edge-detect tick, plus the horizon lag, plus margin.
-3. **Clears both util decision windows** (`s1_loss_cur`, `s3_loss_cur`,
+   edge-detect tick, plus the horizon lag, plus margin. With
+   `link.exact_loss` and a changed MCS the windows are cleared and only
+   the edge tick itself is swallowed (1 ms): old-rate frames are already
+   left out where they are booked. A change of width or overhead at the
+   same MCS cannot be told apart by rate and keeps the 150 ms.
+3. **Clears both util decision windows** (`base_loss_cur`, `enh_loss_cur`,
    `blank_until(now)`, no swallow). Old-rung loss booked before the edge has
    already produced its demote. Without the clear, the fade regime's 100 ms
    confirm would re-decide on it every `min_between_changes_ms`. As a
@@ -371,28 +409,29 @@ follow-up demote. This is unconditional; there is no config switch.
 
 Only the decision inputs are blanked. The S-line `resid`/`resid_cur`, the
 sideport and the RungStore still see the loss. The controller's own
-`s3_settle_ms` additionally gates when s3 may be READ after any transition.
+`enh_settle_ms` additionally gates when enh may be READ after a transition
+whose loss cannot be attributed by rate (above).
 
-**Adaptive open-boundary blank.** While `SwDecoder`'s `wm_open_` is true,
+**Adaptive open-boundary blank** (without `link.exact_loss`). While `SwDecoder`'s `wm_open_` is true,
 `arr_stale_end()` returns `~0ull`. Every seq booked in that interval is
-therefore stale, and `s1_loss_cur`/`s3_loss_cur` get no new entries until
+therefore stale, and `base_loss_cur`/`enh_loss_cur` get no new entries until
 the boundary closes on the first post-transition body. That normally takes
 the drone's real switch latency.
 - **Degraded case.** If `rx_mcs` is `kMcsUnknown`, no body is ever marked
   post-transition. The boundary then stays open until `kBoundaryExpiryMs`
   (1000 ms, `common/src/uep_decoder.cpp`).
 - **What the ladder sees meanwhile.** The 500 ms util window empties and
-  `s1_cur_sample.valid` goes false. [`gs/src/link_health.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/link_health.cpp) defaults
+  `base_cur_sample.valid` goes false. [`gs/src/link_health.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/link_health.cpp) defaults
   `health.pre_fec_loss` to 0.0 (promote-permissive), and `link.pre_fec_loss`
   reads null. The ladder sees `u` = 0 for as long as this lasts, so
   `clean_start` accrues through it.
 - **What to watch.** `link.attrib.close_ms` shows how long the adaptive
   blank actually ran.
 
-**Tuning caution.** `s3_settle_ms` and the 500 ms windows interact: a
-transition's FEC re-key artifacts must not be able to satisfy an s3 confirm
-right after the gate opens. Do not lower `s3_settle_ms` without a bench
-A/B. `flightreport.py`'s "s3-settle-refire canary" and attribution-miss
+**Tuning caution.** `enh_settle_ms` and the 500 ms windows interact: a
+transition's FEC re-key artifacts must not be able to satisfy an enh confirm
+right after the gate opens. Do not lower `enh_settle_ms` without a bench
+A/B. `flightreport.py`'s "enh-settle-refire canary" and attribution-miss
 canary (`attribution_misses()`) should both read about zero on any
 recording.
 
@@ -403,95 +442,54 @@ History of the blanks and of attribution:
 - `docs/findings/2026-09-05-probe-stream-flight.md` §9
 - `docs/findings/2026-10-06-util-window-clear.md`
 
-## Fade regime and predictive trigger
+## Fade regime
 
-Two independent pieces, both in `[link.fade]` (optional; code defaults
-apply when the table is absent).
+`[link.fade]` (optional; code defaults apply when the table is absent).
 
-**Regime and cascade.** Every loss-driven demote opens a fade regime for
-`link.fade.hold_ms` (2500). Loss-driven means residual, s3 residual, util,
-s3 util, or a fade demote itself; probation, starved and timeout do not
-count.
+Every loss-driven demote opens a fade regime for `link.fade.hold_ms`
+(2500). Loss-driven means residual, enh residual, util or enh util;
+probation, starved and timeout do not count.
 - The regime is always armed, so the exported state stays truthful.
 - `link.fade.cascade` (default true) gates only its effect: while the
   regime is open, both util confirm windows drop from `link.confirm_ms`
   (250) to `link.fade.confirm_ms` (100). A real fade therefore steps down
   at fade speed.
-- The instant residual paths, `s3_settle_ms` and `min_between_changes_ms`
+- The instant residual paths, `enh_settle_ms` and `min_between_changes_ms`
   are not shortened.
 - Sideport `link.ctl.fade.active` is the RAW regime state, not gated on
   `cascade`.
 
-**Predictive trigger.** With `link.fade.predict` on (default true), the
-trigger demotes one rung with reason `fade` when both deltas are over
-their thresholds and stay there for `trigger_ms` (300):
-- the RSSI delta reaches `rssi_db` (code default 8.0), and
-- the SNR delta reaches `snr_db` (code default 4.0).
-
-It also respects `min_between_changes_ms`.
-
-**The thresholds are code defaults; the bundle ships `rssi_db = 14.0`,
-`snr_db = 6.0`.**
-
-The deltas are slow − fast of a dual-timescale EWMA in
-[`gs/src/ladder_controller.h`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/ladder_controller.h) `FadeEwma`. These are structural constants,
-not config:
-- fast tau 300 ms;
-- slow tau 2 s rising, 20 s falling.
-
-So a multi-second fade cannot drag its own baseline down.
-
-The thresholds act on a high-pass response, so they are not trip points:
-- **Step response.** A step of depth D gives
-  `delta = D·(e^−t/20000 − e^−t/300)`, peaking at 0.92·D at 1.28 s. The
-  smallest step that fires is about 1.08× the threshold: 8 dB trips on
-  about 8.7 dB.
-- **Fading, not faded.** A fade that stops descending falls back under
-  threshold as the baseline catches up.
-- **Ramps.** On a steady ramp the response is slope-driven, about 19.7 dB
-  of delta per dB/s. A ramp below about 0.45 dB/s never reaches an 8 dB
-  threshold.
-- **Reaction time.** The delta needs about 0.8–1.3 s to peak, so the
-  fast tau, not `trigger_ms`, sets the reaction time.
-
-Do not retune these without bench data.
-
-Three properties to know before reading a recording:
-1. **Latched.** There is exactly one predictive demote per fade EVENT. The
-   latch releases only on an *observed* recovery, a tick where both deltas
-   are measurably back under threshold. A NaN window does not release it.
-   Further steps during a continuing fade are the cascade's job.
-   `link.ctl.counters.demotes_fade` counts fade events, not rungs lost.
-2. **`min_rung` is not a floor.** `link.fade.min_rung` (default 2) is the
-   lowest rung the trigger fires FROM. The effective floor is
-   `min_rung − 1`.
-3. **Not rung evidence.** Fade demotes are RF evidence, not evidence about
-   the rung. They never book a probation failure or a penalty, and never
-   count in the RungStore's `exits_bad`.
+The ladder steps on measured loss only. Nothing demotes on an RSSI or SNR
+drop.
 
 **RF labels.** `rf_snr_db`, `rf_evm_db` and `rf_rssi_dbm` come from ONE
 card, as a coherent snapshot. That card's per-card pooled sid0+sid1 track
 supplies all three. The card is chosen by `select_label_card()`
 ([`gs/src/rf_labels.h`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/rf_labels.h), [`tests/test_rf_labels.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/tests/test_rf_labels.cpp)): the SNR argmax over
 cards whose pooled frame count advanced in the current feedback window.
-With no fresh card, all three read NaN (`nan` in the ctl log), which is
-inert for the trigger.
+With no fresh card, all three read NaN (`nan` in the ctl log).
 
-**Card-hop false fades.** The argmax does not stick. A front-end that
-wedges for about 1 s hands the labels to a weaker sibling. RSSI then steps
-by the card gap, and nothing re-baselines on a hop. If a `fade` demote has
-no fade behind it, correlate the ctl log's `drssi`/`dsnr` step against
-per-card `classes.*` in the sideport:
-- a hop moves them by the card gap in one window;
-- a real fade moves them along the transfer function above.
+**Drop labels.** `drssi` and `dsnr` say how far RSSI and SNR sit under
+their own slow baseline: slow − fast of a dual-timescale EWMA
+([`gs/src/ladder_controller.h`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/ladder_controller.h) `FadeEwma`; fast tau 300 ms, slow tau 2 s
+rising and 20 s falling, so a multi-second fade cannot drag its own
+baseline down). They are logged, and nothing decides on them.
+- A step of depth D reads `D·(e^−t/20000 − e^−t/300)`, peaking at 0.92·D
+  at 1.28 s.
+- The label card does not stick: a front-end that wedges for about 1 s
+  hands the labels to a weaker sibling, and both deltas step by the card
+  gap in one window. Correlate against per-card `classes.*` in the
+  sideport before reading a step as a fade.
 
 Observability:
-- Sideport `link.ctl.fade` = {active, drssi, dsnr}, plus
-  `counters.demotes_fade`. drssi and dsnr are `null` when NaN.
+- Sideport `link.ctl.fade` = {active, drssi, dsnr}. drssi and dsnr are
+  `null` when NaN.
 - Ctl-log S line `drssi dsnr`.
 - `flightreport.py`'s episode analyzer (`find_episodes()`,
-  `print_episode_report()`) gives first-demote reason per episode, fade
-  lead times, false fades, and the attribution-miss canary.
+  `print_episode_report()`) gives first-demote reason per episode and the
+  attribution-miss canary. Recordings made while the ladder still had an
+  RSSI + SNR trigger carry demotes with reason `fade`; it reports their
+  lead times and false fades.
 
 ## Drone RCF drain
 
@@ -516,27 +514,32 @@ Records:
 
 ## RcAgent owns the encoder
 
-The encoder runs inside `maburd`. `RcAgent`'s three verbs
-(`set_bitrate_kbps`, `set_roi_qp`, `request_idr`) are direct calls into
+The encoder runs inside `maburd`. `RcAgent`'s verbs
+(`set_bitrate_kbps`, `set_fps`, `request_idr`) are direct calls into
 `venc_core` on the agent thread. The venc core is a pure mechanism with no
 encoder-local policy, and there is no `venc.bitrate` config key. The
 commanded rate is only ever the output of `run_bitrate_policy()`
 (`drone/src/rc_agent.cpp`):
 
-    kbps = 1000 × encoder.airtime_budget
-           / [ 0.60·(1+ov_base)/rate_b + 0.40·(1+ov_enh)/rate_e ]
+    kbps = the highest bitrate whose video takes encoder.airtime_budget
+           of the air at this rung and frame rate
 
-where:
-- `rate_b`/`rate_e` are each layer's DELIVERED rate in Mb/s
-  (`delivered_mbps()`, nominal × `air_clock.efficiency_<bw>[mcs]`);
-- 0.60 is the fixed base byte share `kShareBase`;
-- `ov_base`/`ov_enh` is the commanded pair, or the :8301 override when it
-  is armed.
+where the air the video takes is computed from a model of the sender
+(`video_air_share`, `drone/src/air_rate.h`):
+- each frame cut into equal-size packets, with its repair count rounded up
+  and at least the rung's repair floor (`docs/airtime-model.md` §2);
+- every packet with its header and per-packet cost, at the DELIVERED rate
+  (nominal × `air_clock.efficiency_<bw>[mcs]`);
+- one probe packet after every frame, counted whether or not a probe is
+  commanded;
+- 0.60 of the bytes in the base layer (`kShareBase`);
+- `ov_base`/`ov_enh` the commanded pair, or the :8301 override when it
+  is armed;
+- the frame rate the drone commands (`venc.fps`, or `low_power.fps`).
 
 The result is clamped to `encoder.bitrate_min_kbps`/`bitrate_max_kbps`,
-`min()`-capped by low-power mode, and rounded to 100. Bundle values are
-budget 0.65 and 1000–24000 kbps. Code defaults are 0.60 and 2000–10000.
-See `docs/airtime-model.md` §1 and §7.
+`min()`-capped by low-power mode, and rounded to 100. Defaults are budget
+0.70 and 1000–24000 kbps. See `docs/airtime-model.md` §1 and §7.
 
 - **Failed verbs are visible and retried.** Each verb returns real status,
   and RcAgent latches "what the encoder is running" only on success. One
@@ -654,9 +657,9 @@ and nothing at HEAD attempts it.
 ### Low-power (disarmed) mode
 
 While the FC reports DISARMED, `RcAgent` runs the encoder at
-`low_power.bitrate_kbps` / `low_power.fps`. The bundle ships the mode
-**off** (`low_power.enable = false`) with 1 Mb/s and 30 fps ready for when
-it is turned on; the code defaults are 1000 kbps and 15 fps. An ARMED
+`low_power.bitrate_kbps` / `low_power.fps`. The mode is **off** by default
+(`low_power.enable = false`), with 1 Mb/s and 30 fps ready for when it is
+turned on. An ARMED
 report returns full power.
 
 `low_power.enable` (`LOWPWR_ENABLE`) is a live knob: a MAVLink set
@@ -733,7 +736,7 @@ observability only and does not gate the mode.
      `probe_gate_has_information_at_the_low_power_au_rate`.
   2. **The loss ratios are more sensitive.** A thin stream puts fewer
      symbols in each 500 ms window, so one lost aggregate reads as a
-     larger `u`/`u3`. On a lossy link the low-power ladder can saw-tooth
+     larger `u`/`u_enh`. On a lossy link the low-power ladder can saw-tooth
      rather than hold. This is open: the fix would be a window measured in
      AUs, or a per-loss-event floor. 30 fps rather than 15 halves the
      effect.
@@ -744,16 +747,6 @@ observability only and does not gate the mode.
      (armed)` in the drone log) and check for a demote within about 5 s.
 
   Bench record: `docs/findings/2026-09-20-low-power-ladder-bench.md`.
-- **ROI interaction.** Entering low power trips `roi_low_`, because
-  1000 kbps is under `encoder.roi_threshold_kbps` (3000). RcAgent therefore
-  issues `set_roi_qp(-24)` on the way in and `set_roi_qp(0)` on the way
-  out.
-  - This is harmless only because the default `[venc.roi] enabled = false`
-    makes the ROI apply a no-op.
-  - Re-enable ROI and the low-power transition inherits the
-    rung-0-demote-IDR hazard: an IDR encoded at `roi_qp_low`.
-  - Telem/maburtop read `roi -24` for the whole disarmed period while ROI
-    does nothing.
 - **Observability.**
   - Telem flags bit7 → sideport `drone.low_power`.
   - maburtop shows `LP` on the SYS row and the DRONE panel's SoC line.

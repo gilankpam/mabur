@@ -49,7 +49,7 @@ struct VencRecordChannel : mabur::RecordChannel {
 // to the other width, the plan for that width goes live (LivePowerTable).
 // There is no per-op power step, no thermal derate, no global offset move.
 //
-// Threading: apply_op()/send_control()/set_bitrate_kbps()/set_roi_qp()/
+// Threading: apply_op()/send_control()/set_bitrate_kbps()/
 // request_idr() are all called from the agent thread only (RcAgent's
 // contract). apply_op() publishes the new AppliedOp into shared_op via an
 // atomic store of a fresh shared_ptr — the hot thread picks it up with an
@@ -109,7 +109,6 @@ struct RealActuator : mabur::Actuator {
   // agent thread exclusively, same thread the collector runs on, so plain
   // ints are safe with no lock).
   int last_bitrate_kbps = 0;
-  int last_roi_qp = 0;
   // Lifetime count of encoder verbs the venc core refused. Replaces the
   // deleted waybeam_failures on the 1 Hz stats line: without it a drone
   // whose encoder silently rejects every set_bitrate looks identical from
@@ -121,7 +120,7 @@ struct RealActuator : mabur::Actuator {
 
   void send_control(const std::vector<uint8_t>& body) override;
 
-  // No retry loop lives here. A failed bitrate/ROI verb is reported UP (the
+  // No retry loop lives here. A failed bitrate verb is reported UP (the
   // bool return): RcAgent declines to latch it and re-issues the same value
   // on its next policy tick, which is the only place that knows what the
   // current operating point should be. Retrying inside the actuator would
@@ -129,17 +128,16 @@ struct RealActuator : mabur::Actuator {
   // reported — nothing latches on it, and the next chain break or LINKED
   // re-entry raises another.
   //
-  // last_bitrate_kbps/last_roi_qp record the last value ATTEMPTED, not the
-  // last one accepted, because they exist to answer "what did the ladder
-  // ask for" on the telemetry row; venc_verb_failures next to them is what
-  // says whether the encoder is actually keeping up with those asks.
+  // last_bitrate_kbps records the last value ATTEMPTED, not the last one
+  // accepted, because it exists to answer "what did the ladder ask for" on
+  // the telemetry row; venc_verb_failures next to it is what says whether
+  // the encoder is actually keeping up with those asks.
   //
-  // On host builds (no MABUR_HAVE_VENC) both verbs report success without
+  // On host builds (no MABUR_HAVE_VENC) the verbs report success without
   // doing anything: there is no encoder to diverge from, and reporting
   // failure would make RcAgent retry forever. Tests drive MockActuator.
   bool set_bitrate_kbps(int k) override;
 
-  bool set_roi_qp(int q) override;
 
   bool set_fps(int f) override;
 
@@ -223,6 +221,7 @@ struct RealActuator : mabur::Actuator {
 inline void apply_op_to_uep(const AppliedOp& op, UepEncoder& uep) {
   uep.set_layer_overhead(0, op.fec_ov_base);
   uep.set_layer_overhead(1, op.fec_ov_enh);
+  uep.set_min_repairs(op.min_repairs);
   for (int i = 0; i < 2; ++i) uep.set_shed(i, op.shed[static_cast<size_t>(i)]);
 }
 
@@ -238,7 +237,7 @@ inline void apply_op_to_clock(const AppliedOp& op, const AirClockCfg& c, AirCloc
   const double probe_mbps = op.probe_profile != rc::kNoProbeProfile
                                 ? delivered_mbps(op.probe, c) : 0.0;
   clock.set_rates(delivered_mbps(op.ladder[0], c), delivered_mbps(op.ladder[1], c),
-                  probe_mbps, static_cast<uint32_t>(c.body_us));
+                  probe_mbps);
 }
 
 }  // namespace mabur::maburd

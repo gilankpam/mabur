@@ -109,11 +109,6 @@ RealActuator& RealMode::wire_sink_and_actuator() {
   actuator.cur = start_ch;
   actuator.control_rt.ldpc = &live_ldpc;
   actuator.control_rt.gen = &radiotap_gen;
-  // Encoder starts at the "normal" ROI QP (RcAgent only calls set_roi_qp on
-  // a low<->normal transition — see run_bitrate_policy's roi_low_ default),
-  // so the telemetry collector needs this seeded to reflect what's actually
-  // commanded before the first transition ever happens.
-  actuator.last_roi_qp = cfg.encoder.roi_qp_normal;
   actuator.recorder = &vtx_rec;
   return actuator;
 }

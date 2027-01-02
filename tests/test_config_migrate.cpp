@@ -93,7 +93,7 @@ TEST(changed_value_survives_with_comment) {
 
 TEST(default_in_other_spelling_is_pruned) {
   const MigrateResult r =
-      migrate(std::string(kVenc) + "fps=60\n[encoder]\nairtime_budget = 0.650\n");
+      migrate(std::string(kVenc) + "fps=60\n[encoder]\nairtime_budget = 0.700\n");
   REQUIRE(r.ok);
   CHECK(r.text == std::string(kVenc) + "[encoder]\n");
 }
@@ -118,17 +118,16 @@ TEST(the_removed_wall_keys_are_pruned) {
   CHECK(logged(r, "removed unknown radio.cal_flags_40"));
 }
 
-// A file tuned when the FEC block size was a setting keeps its overhead
-// and loses the keys that set the size.
+// A file tuned when the FEC block size and the start overhead were settings
+// loses those keys.
 TEST(a_tuned_pre_blocks_file_migrates) {
   const MigrateResult r = migrate(
       std::string("[fec]\nsymbol_size = 656\nwindow = 32\nblocks_per_body = [2, 2]\n"
                   "blocks_per_packet = 2\nbase_overhead = 0.4\n") +
       kVenc);
   REQUIRE(r.ok);
-  CHECK(key_paths(r.text) == (std::set<std::string>{"fec.base_overhead", "venc.sensor_bin"}));
-  const Config c = load_text(r.text);
-  CHECK(c.fec.base_overhead == 0.4);
+  CHECK(key_paths(r.text) == (std::set<std::string>{"venc.sensor_bin"}));
+  load_text(r.text);
 }
 
 TEST(bad_value_fails_without_output) {
