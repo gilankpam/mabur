@@ -330,18 +330,16 @@ struct VanishFeeder {
 
 }  // namespace
 
-TEST(frame_pipeline_pts_hole_books_vanished_base_and_latches_self_idr) {
+TEST(frame_pipeline_pts_hole_books_vanished_base) {
   VanishFeeder f;
   f.warm_up();
   CHECK(f.pipe.vanished_base() == 0);
-  CHECK(!f.pipe.self_idr_pending());
 
   // Slot 6 (base) vanishes in the ring; the next read is slot 7 (enhance).
   // prev (slot 5) and cur are both enhance -> the vanished one was base.
   f.feed(7 * kStepUs, VENC_FRAME_FLAG_ENHANCE, 1200);
   CHECK(f.pipe.vanished_base() == 1);
   CHECK(f.pipe.vanished_enhance() == 0);
-  CHECK(f.pipe.self_idr_pending());
   CHECK(f.pipe.self_idr_refused() == 0);
 
   // A double hole: slots 8 (base) and 9 (enhance) both vanish; next read is
@@ -355,11 +353,10 @@ TEST(frame_pipeline_enhance_vanish_is_counted_but_requests_nothing) {
   VanishFeeder f;
   f.warm_up(7);
   // Slot 7 (enhance) vanishes; next read is slot 8 (base). Harmless
-  // (TRAIL_N, nothing references it): counted, but no self-IDR latched.
+  // (TRAIL_N, nothing references it): counted as enhance.
   f.feed(8 * kStepUs, 0, 1200);
   CHECK(f.pipe.vanished_enhance() == 1);
   CHECK(f.pipe.vanished_base() == 0);
-  CHECK(!f.pipe.self_idr_pending());
   CHECK(f.pipe.self_idr_refused() == 0);
 }
 
@@ -392,8 +389,7 @@ TEST(frame_pipeline_shed_leaves_no_pts_hole) {
 TEST(frame_pipeline_vanish_right_after_idr_is_refused_not_requested) {
   // Re-seed loop guard: the IDR's own ~10x frame-size burst is the likely
   // vanish trigger, so a base vanish detected within kSelfIdrGuardMs of the
-  // last IDR read must NOT self-request (it would re-seed at cooldown rate,
-  // forever) — it is counted as refused so the loop stays visible.
+  // last IDR read is counted as refused so the loop stays visible.
   VanishFeeder f;
   f.warm_up();
   f.feed(6 * kStepUs, VENC_FRAME_FLAG_IDR, 1102);            // IDR in a base slot
@@ -402,14 +398,12 @@ TEST(frame_pipeline_vanish_right_after_idr_is_refused_not_requested) {
   f.feed(9 * kStepUs, VENC_FRAME_FLAG_ENHANCE, 1150);
   CHECK(f.pipe.vanished_base() == 1);
   CHECK(f.pipe.self_idr_refused() == 1);
-  CHECK(!f.pipe.self_idr_pending());
 
-  // Same shape well past the guard window: latches the request.
+  // Same shape well past the guard window: not counted as refused.
   f.feed(10 * kStepUs, 0, 1700);
   f.feed(11 * kStepUs, VENC_FRAME_FLAG_ENHANCE, 1717);
   f.feed(13 * kStepUs, VENC_FRAME_FLAG_ENHANCE, 1750);  // slot 12 (base) vanished
   CHECK(f.pipe.vanished_base() == 2);
-  CHECK(f.pipe.self_idr_pending());
   CHECK(f.pipe.self_idr_refused() == 1);
 }
 
@@ -432,24 +426,11 @@ TEST(frame_pipeline_rate_change_reanchors_the_period_instead_of_booking_holes) {
   }
   CHECK(f.pipe.vanished_base() == 0);
   CHECK(f.pipe.vanished_enhance() == 0);
-  CHECK(!f.pipe.self_idr_pending());
 
   // Detection is live again at the NEW period: a 2x step is one hole.
   pts += 2 * kSlowUs;
   f.feed(pts, VENC_FRAME_FLAG_ENHANCE, 3000);
   CHECK(f.pipe.vanished_base() + f.pipe.vanished_enhance() == 1);
-}
-
-TEST(frame_pipeline_idr_arrival_clears_self_idr_pending) {
-  // The pending latch is a LEVEL reconciled by the healing event itself: any
-  // IDR passing through (granted, or a natural one) resets the decoder's DPB
-  // downstream, so the request is moot the moment one ships.
-  VanishFeeder f;
-  f.warm_up();
-  f.feed(7 * kStepUs, VENC_FRAME_FLAG_ENHANCE, 1200);  // slot 6 (base) vanished
-  CHECK(f.pipe.self_idr_pending());
-  f.feed(8 * kStepUs, VENC_FRAME_FLAG_IDR, 1220);      // the granted IDR arrives
-  CHECK(!f.pipe.self_idr_pending());
 }
 
 TEST(frame_pipeline_discontinuity_resets_vanish_tracking) {
@@ -464,7 +445,6 @@ TEST(frame_pipeline_discontinuity_resets_vanish_tracking) {
   f.feed(0x40000000u + 2 * kStepUs, VENC_FRAME_FLAG_ENHANCE, 3020);
   CHECK(f.pipe.vanished_base() == 0);
   CHECK(f.pipe.vanished_enhance() == 0);
-  CHECK(!f.pipe.self_idr_pending());
 }
 
 TEST(frame_pipeline_no_vanish_before_period_confirmed) {

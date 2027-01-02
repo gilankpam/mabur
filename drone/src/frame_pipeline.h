@@ -49,13 +49,12 @@ class FramePipeline {
   //
   // Also re-anchors the vanish tracker: a new producer may re-base pts (and
   // even change frame rate), so the period must be re-confirmed before any
-  // hole can be booked, and a pre-restart pending self-IDR is moot.
+  // hole can be booked.
   void mark_discontinuity() {
     discont_pending_ = true;
     have_prev_pts_ = false;
     period_samples_ = 0;
     period_us_ = 0.0;
-    self_idr_pending_ = false;
   }
 
   // The encoder's frame rate just changed under us (low-power set_fps):
@@ -112,20 +111,14 @@ class FramePipeline {
   uint64_t vanished_base() const { return vanished_base_; }
   uint64_t vanished_enhance() const { return vanished_enh_; }
 
-  // A vanished BASE frame silently corrupts the GS decoder until an IDR, so
-  // it latches this level; any IDR passing through clears it (the heal makes
-  // the request moot). The caller reconciles the level into
-  // RcAgent::request_self_idr on its own cadence.
-  bool self_idr_pending() const { return self_idr_pending_; }
-
-  // Re-seed loop guard: the IDR's own ~10x frame-size burst is the likely
-  // vanish trigger, so a base vanish detected within kSelfIdrGuardMs of the
-  // last IDR read is NOT latched (it would re-trigger at cooldown rate,
-  // forever) — it is counted here instead so the loop stays visible.
+  // The IDR's own ~10x frame-size burst is the likely vanish trigger: a base
+  // vanish detected within kSelfIdrGuardMs of the last IDR read is counted
+  // here. The drone never asks itself for an IDR; the GS does when its
+  // decode chain breaks.
   uint64_t self_idr_refused() const { return self_idr_refused_; }
 
   // Zero the vanish counters WITHOUT touching the period tracker, prev-pts
-  // anchor, or the self-IDR latch (contrast mark_discontinuity, which
+  // anchor (contrast mark_discontinuity, which
   // re-anchors). Called by main at the FIRST link-establish only: encoder
   // bring-up churn books ~8-9 counts before a link exists (flight finding),
   // and zeroing there makes telemetry report in-flight vanishes without an
@@ -187,7 +180,6 @@ class FramePipeline {
   uint64_t vanished_base_ = 0;
   uint64_t vanished_enh_ = 0;
   uint64_t self_idr_refused_ = 0;
-  bool self_idr_pending_ = false;
 
   uint8_t slice_rows_ = 0;
   int expected_slices_ = 0;
