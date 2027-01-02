@@ -41,9 +41,11 @@ inline double packet_air_s(const rc::LayerTxSpec& s, double bytes, const AirCloc
 // count rounded up, every packet with its header and per-packet cost, and
 // one probe packet after every frame at the next rate up. base_share is the
 // base layer's share of the bytes; the two layers alternate frames.
+// min_repairs is the floor on a frame's repair count (SwConfig::min_repairs).
 inline double video_air_share(double kbps, const rc::LayerTxSpec& base,
                               const rc::LayerTxSpec& enh, double ov_base, double ov_enh,
-                              int fps, double base_share, const AirClockCfg& c) {
+                              int fps, double base_share, int min_repairs,
+                              const AirClockCfg& c) {
   const double usable = kVideoSymbolSize - 2.0 - static_cast<double>(Fragmenter::kHdrLen);
   const double hdr = static_cast<double>(sw::kSwHeaderLen) + 2.0 + static_cast<double>(Fragmenter::kHdrLen);
   const double f = std::max(fps, 1) / 2.0;   // frames per second of each layer
@@ -52,7 +54,7 @@ inline double video_air_share(double kbps, const rc::LayerTxSpec& base,
     // A frame of len bytes takes ceil(len / usable) packets and
     // ceil(n * ov) repairs; over frames of varying size a ceil adds half.
     const double n = std::max(1.0, len / usable + 0.5);
-    const double r = ov > 0.0 ? n * ov + 0.5 : 0.0;
+    const double r = ov > 0.0 ? std::max(n * ov + 0.5, static_cast<double>(min_repairs)) : 0.0;
     return f * (n + r) * packet_air_s(s, len / n + hdr, c);
   };
   rc::LayerTxSpec probe = base;
@@ -67,9 +69,9 @@ inline double video_air_share(double kbps, const rc::LayerTxSpec& base,
 inline double bitrate_for_air_share(double share, double lo_kbps, double hi_kbps,
                                     const rc::LayerTxSpec& base, const rc::LayerTxSpec& enh,
                                     double ov_base, double ov_enh, int fps, double base_share,
-                                    const AirClockCfg& c) {
+                                    int min_repairs, const AirClockCfg& c) {
   const auto air = [&](double k) {
-    return video_air_share(k, base, enh, ov_base, ov_enh, fps, base_share, c);
+    return video_air_share(k, base, enh, ov_base, ov_enh, fps, base_share, min_repairs, c);
   };
   if (air(hi_kbps) <= share) return hi_kbps;
   if (air(lo_kbps) >= share) return lo_kbps;

@@ -221,6 +221,7 @@ struct RealActuator : mabur::Actuator {
 inline void apply_op_to_uep(const AppliedOp& op, UepEncoder& uep) {
   uep.set_layer_overhead(0, op.fec_ov_base);
   uep.set_layer_overhead(1, op.fec_ov_enh);
+  uep.set_min_repairs(op.min_repairs);
   for (int i = 0; i < 2; ++i) uep.set_shed(i, op.shed[static_cast<size_t>(i)]);
 }
 

@@ -166,6 +166,11 @@ struct AmpduCfg {
   int min_mcs_20 = 4;
   int min_mcs_40 = 2;
 
+  // Packets one aggregate may hold at this MCS and width; 0 = singles.
+  int packets_at(int mcs, int bw) const {
+    return max_num > 0 && mcs >= (bw == 40 ? min_mcs_40 : min_mcs_20) ? max_num : 0;
+  }
+
   bool operator==(const AmpduCfg&) const = default;
 };
 

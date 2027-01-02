@@ -37,6 +37,10 @@ struct AppliedOp {
   double fec_ov_enh = 2.0;
   std::array<bool, 2> shed = {false, false};
   uint64_t generation = 0;
+  // The fewest repairs a frame gets: the packets one aggregate holds at
+  // this rung (0 at a rung that flies singles), so a frame survives the
+  // loss of any one transmission at every rung.
+  int min_repairs = 0;
 
   // Probe stream: the RCF's probe_profile byte as received
   // (kNoProbeProfile = no stream) and the resolved TX spec for it — same
@@ -692,6 +696,7 @@ class RcAgent {
   void apply_ladder_op(const std::array<rc::LayerTxSpec, 2>& ladder,
                         double ov_base, double ov_enh, uint8_t probe_profile);
   void reapply_with_shed();
+  void publish_op_();
   void run_bitrate_policy(uint64_t now_ms, bool force);
   void run_congestion_guard(uint64_t now_ms, const RadioHealth& health);
   rc::DiscAck make_disc_ack(uint32_t vrx_nonce, uint32_t vtx_nonce, uint8_t flags, uint16_t seq) const;

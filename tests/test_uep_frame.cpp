@@ -194,4 +194,38 @@ TEST(a_frame_after_a_fully_lost_one_is_solved_by_its_own_repairs) {
   CHECK(frame_bytes(got) == unit);
 }
 
+// With a floor of 6 repairs a frame of any size survives six packets lost in
+// a row, which is one lost aggregate; without it a 4-packet frame at
+// overhead 0.25 has one repair. Overhead 0 stays without repairs.
+TEST(a_repair_floor_lets_a_small_frame_survive_six_lost_in_a_row) {
+  for (int n : {1, 4, 17}) {
+    for (int first = 0; first + 6 <= n + 6; ++first) {
+      UepEncoder enc(video_layers(0.25));
+      UepDecoder dec(video_layers(0.25));
+      enc.set_min_repairs(6);
+      // A frame before it: a decoder does not start on a repair.
+      const auto lead = mk_frame_of(2, 99);
+      for (auto& b : enc.add_frame(1, lead.data(), lead.size(), 1))
+        dec.add_body(b.body.data(), b.body.size(), 1);
+      const auto unit = mk_frame_of(n, static_cast<uint8_t>(n));
+      const auto bodies = enc.add_frame(1, unit.data(), unit.size(), 1);
+      REQUIRE(bodies.size() == static_cast<size_t>(n + 6));
+      std::vector<DecodedFrag> got;
+      for (int i = 0; i < n + 6; ++i) {
+        if (i >= first && i < first + 6) continue;
+        for (auto& d : dec.add_body(bodies[static_cast<size_t>(i)].body.data(),
+                                    bodies[static_cast<size_t>(i)].body.size(), 1))
+          got.push_back(d);
+      }
+      CHECK(frame_bytes(got) == unit);
+    }
+  }
+  UepEncoder plain(video_layers(0.25));
+  const auto u4 = mk_frame_of(4, 9);
+  CHECK(plain.add_frame(1, u4.data(), u4.size(), 1).size() == 5);
+  UepEncoder off(video_layers(0.0));
+  off.set_min_repairs(6);
+  CHECK(off.add_frame(1, u4.data(), u4.size(), 1).size() == 4);
+}
+
 MTEST_MAIN

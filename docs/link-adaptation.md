@@ -526,7 +526,8 @@ commanded rate is only ever the output of `run_bitrate_policy()`
 
 where the air the video takes is computed from a model of the sender
 (`video_air_share`, `drone/src/air_rate.h`):
-- each frame cut into equal-size packets, with its repair count rounded up;
+- each frame cut into equal-size packets, with its repair count rounded up
+  and at least the rung's repair floor (`docs/airtime-model.md` §2);
 - every packet with its header and per-packet cost, at the DELIVERED rate
   (nominal × `air_clock.efficiency_<bw>[mcs]`);
 - one probe packet after every frame, counted whether or not a probe is

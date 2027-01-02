@@ -1031,6 +1031,32 @@ TEST(txq_pressure_is_air_time_at_a_low_rung) {
   CHECK(top.current().shed[1] == false);
 }
 
+// 9a3. The repair floor follows the rung: the packets one aggregate holds
+// where the rung aggregates (MCS 4+ at 20 MHz, MCS 2+ at 40 MHz by
+// default), none where it flies singles. MAX_RANGE is MCS 0: none.
+TEST(op_carries_the_aggregate_size_as_its_repair_floor) {
+  Config cfg = make_cfg();
+  cfg.radio.width = 40;  // a 40 MHz rung flies 40 only on a drone set to 40
+  MockActuator act;
+  RcAgent agent(cfg, act);
+  agent.tick(0, RadioHealth{});
+  REQUIRE(!act.applied.empty());
+  CHECK(act.applied.back().min_repairs == 0);
+  const uint32_t vtx = ack_agent(agent, act);
+  const struct { uint8_t mcs, bw; int floor; } want[] = {
+      {5, 20, 6}, {3, 20, 0}, {2, 40, 6}, {1, 40, 0}, {4, 20, 6}};
+  uint16_t seq = 1;
+  uint64_t t = 100;
+  for (const auto& w : want) {
+    auto wire = make_rcf_wire(seq++, encode_profile(PhyMode::HT, w.mcs, w.bw), 8, vtx);
+    agent.on_rc_frame(wire.data(), wire.size(), t);
+    t += 100;
+    CHECK(act.applied.back().ladder[1].mcs == w.mcs);
+    CHECK(act.applied.back().ladder[1].bw == w.bw);
+    CHECK(act.applied.back().min_repairs == w.floor);
+  }
+}
+
 // 9b. FAILSAFE entry forces shed[1]; a subsequent congestion-guard reapply
 // (which recomputes shed[1] from shed_level_ alone) must not clobber the
 // failsafe-forced shed — it has to OR failsafe_shed_ in. Also covers:

@@ -51,6 +51,14 @@ void RcAgent::set_live_knobs(int bitrate_max_kbps, double airtime_budget, bool l
   knob_venc_fps_.store(venc_fps, std::memory_order_relaxed);
 }
 
+// Every op leaves through here: the repair floor follows the rung's
+// aggregate size (the slot the actuator reads the A-MPDU mode from).
+void RcAgent::publish_op_() {
+  applied_.min_repairs =
+      cfg_.ampdu.packets_at(applied_.ladder[1].mcs, applied_.ladder[1].bw);
+  act_.apply_op(applied_);
+}
+
 bool RcAgent::low_power_enabled() const {
   return knob_low_power_enable_.load(std::memory_order_relaxed);
 }
@@ -86,7 +94,7 @@ void RcAgent::rebuild_current_op_() {
     rc::decode_profile(applied_.probe_profile, pm, pmcs, pbw);
     applied_.probe = ladder_live_(applied_.ladder[1].mode, pmcs, pbw)[1];
   }
-  act_.apply_op(applied_);
+  publish_op_();
 }
 
 uint32_t RcAgent::fresh_vtx_nonce_() {
@@ -378,7 +386,7 @@ void RcAgent::apply_max_range(uint64_t now_ms) {
   applied_.shed[0] = false;
   applied_.shed[1] = true;  // enh layer shed in MAX_RANGE
   ++applied_.generation;
-  act_.apply_op(applied_);
+  publish_op_();
   run_bitrate_policy(now_ms, /*force=*/true);
 }
 
@@ -419,7 +427,7 @@ void RcAgent::apply_ladder_op(const std::array<LayerTxSpec, 2>& ladder,
   // second layer for level >= 2 to additionally shed.
   applied_.shed[1] = shed_level_ >= 1;
   ++applied_.generation;
-  act_.apply_op(applied_);
+  publish_op_();
 }
 
 // Reapplies the current commanded op (ladder/fec unchanged) with the
@@ -442,7 +450,7 @@ void RcAgent::apply_ladder_op(const std::array<LayerTxSpec, 2>& ladder,
 // FAILSAFE.
 void RcAgent::reapply_with_shed() {
   applied_.shed[1] = failsafe_shed_ || (shed_level_ >= 1);
-  act_.apply_op(applied_);
+  publish_op_();
 }
 
 // Runs whenever a new op is applied. The formula is always recomputed, but
@@ -544,7 +552,7 @@ void RcAgent::run_bitrate_policy(uint64_t now_ms, bool force) {
       airtime_budget, static_cast<double>(cfg_.encoder.bitrate_min_kbps),
       static_cast<double>(knob_bitrate_max_kbps_.load(std::memory_order_relaxed)),
       applied_.ladder[0], applied_.ladder[1], ovb, ove, fps > 0 ? fps : 60, kShareBase,
-      cfg_.air_clock);
+      cfg_.ampdu.packets_at(applied_.ladder[1].mcs, applied_.ladder[1].bw), cfg_.air_clock);
   // NOTE the encoder has its own floor below this one: venc's apply_bitrate
   // rails at VENC_BITRATE_MIN_KBPS (1000), so a configured bitrate_min_kbps
   // under 1000 is silently re-clamped there and this policy's "structural

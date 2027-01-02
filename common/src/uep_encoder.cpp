@@ -114,6 +114,10 @@ void UepEncoder::set_layer_overhead(int stream_id, double ov) {
   layers_[static_cast<size_t>(sid)].sw.set_overhead(ov);
 }
 
+void UepEncoder::set_min_repairs(int n) {
+  for (auto& l : layers_) l.sw.set_min_repairs(n);
+}
+
 void UepEncoder::set_shed(int stream_id, bool shed) {
   layers_[static_cast<size_t>(stream_id)].shed = shed;
 }

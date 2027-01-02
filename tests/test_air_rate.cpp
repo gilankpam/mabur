@@ -48,7 +48,7 @@ AirClockCfg flight_tables() {
 }
 double solve(uint8_t mcs, int fps, const AirClockCfg& c) {
   const auto l = rc::ladder_from(rc::PhyMode::HT, mcs, 20);
-  return bitrate_for_air_share(0.70, 100.0, 100000.0, l[0], l[1], 0.5, 0.25, fps, 0.6, c);
+  return bitrate_for_air_share(0.70, 100.0, 100000.0, l[0], l[1], 0.5, 0.25, fps, 0.6, 0, c);
 }
 }  // namespace
 
@@ -73,7 +73,7 @@ TEST(the_solved_bitrate_fills_the_asked_share_of_the_air) {
     const double k = solve(w.mcs, w.fps, c);
     CHECK(std::abs(k - w.kbps) < 2.0);
     const auto l = rc::ladder_from(rc::PhyMode::HT, w.mcs, 20);
-    CHECK(std::abs(video_air_share(k, l[0], l[1], 0.5, 0.25, w.fps, 0.6, c) - 0.70) < 1e-3);
+    CHECK(std::abs(video_air_share(k, l[0], l[1], 0.5, 0.25, w.fps, 0.6, 0, c) - 0.70) < 1e-3);
   }
 }
 
@@ -82,13 +82,32 @@ TEST(the_solved_bitrate_fills_the_asked_share_of_the_air) {
 TEST(a_higher_frame_rate_leaves_less_bitrate_at_the_same_share) {
   const AirClockCfg c = flight_tables();
   const auto l = rc::ladder_from(rc::PhyMode::HT, 0, 20);
-  CHECK(video_air_share(2807, l[0], l[1], 0.5, 0.25, 120, 0.6, c) >
-        video_air_share(2807, l[0], l[1], 0.5, 0.25, 60, 0.6, c) + 0.08);
+  CHECK(video_air_share(2807, l[0], l[1], 0.5, 0.25, 120, 0.6, 0, c) >
+        video_air_share(2807, l[0], l[1], 0.5, 0.25, 60, 0.6, 0, c) + 0.08);
   CHECK(solve(0, 120, c) < solve(0, 60, c));
   // The limits hold: nothing fits -> the floor, everything fits -> the cap.
-  CHECK(bitrate_for_air_share(0.01, 1000.0, 20000.0, l[0], l[1], 0.5, 0.25, 60, 0.6, c) == 1000.0);
+  CHECK(bitrate_for_air_share(0.01, 1000.0, 20000.0, l[0], l[1], 0.5, 0.25, 60, 0.6, 0, c) == 1000.0);
   const auto top = rc::ladder_from(rc::PhyMode::HT, 7, 40);
-  CHECK(bitrate_for_air_share(0.70, 1000.0, 20000.0, top[0], top[1], 0.5, 0.25, 60, 0.6, c) == 20000.0);
+  CHECK(bitrate_for_air_share(0.70, 1000.0, 20000.0, top[0], top[1], 0.5, 0.25, 60, 0.6, 0, c) == 20000.0);
+}
+
+// A floor on the repair count costs air only where frames are small: the
+// same floor of 6 takes more of the bitrate at 120 fps than at 60 fps, and
+// nothing where every frame already has 6 repairs.
+TEST(a_repair_floor_costs_bitrate_where_frames_are_small) {
+  const AirClockCfg c = flight_tables();
+  const auto l = rc::ladder_from(rc::PhyMode::HT, 4, 20);
+  const auto at = [&](int fps, int floor) {
+    return bitrate_for_air_share(0.70, 100.0, 100000.0, l[0], l[1], 0.5, 0.25, fps, 0.6, floor, c);
+  };
+  const double cost60 = 1.0 - at(60, 6) / at(60, 0);
+  const double cost120 = 1.0 - at(120, 6) / at(120, 0);
+  CHECK(cost60 > 0.0);
+  CHECK(cost60 < 0.03);
+  CHECK(cost120 > cost60 + 0.03);
+  const auto top = rc::ladder_from(rc::PhyMode::HT, 5, 40);
+  CHECK(bitrate_for_air_share(0.70, 100.0, 100000.0, top[0], top[1], 0.5, 0.25, 60, 0.6, 6, c) ==
+        bitrate_for_air_share(0.70, 100.0, 100000.0, top[0], top[1], 0.5, 0.25, 60, 0.6, 0, c));
 }
 
 MTEST_MAIN

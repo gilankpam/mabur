@@ -1747,3 +1747,12 @@ Same date, the drone's bitrate formula and queue shed:
 - **`drone.congestion_shed` at low rungs.** The shed also fires when the
   queue holds 50 ms of air, not only at half the queue in packets: below
   about 29 Mb/s delivered it fires earlier than in older recordings.
+
+Same date, the repair floor:
+
+- **Frames carry at least 6 repairs at rungs that aggregate** (MCS 4+ at
+  20 MHz, MCS 2+ at 40 MHz by default). Recordings from here on show more
+  repairs per frame there whenever frames are small (low bitrate for the
+  rung, high frame rate, a still scene): `fec.log` `r` and the repair share
+  of `link.air_pct` rise, and dead enh frames (`events.log` `X` rows) after
+  a short hit are rarer than before at the same rung.

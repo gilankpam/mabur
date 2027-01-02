@@ -40,7 +40,8 @@ second):
     len   = mean frame bytes of the layer = kbps·125·share / (fps/2)
     n     = len / 1376 + 0.5          packets (a frame is cut into
                                       ceil(len/1376) equal-size packets)
-    r     = n·ov + 0.5                repairs (ceil(n·ov) per frame)
+    r     = max(n·ov + 0.5, floor)    repairs (ceil(n·ov) per frame, and
+                                      at least the rung's repair floor, §2)
     air   = (fps/2) · (n + r) · packet_air(len/n + 29)
 
 plus one probe packet after every frame:
@@ -168,6 +169,19 @@ frame and leave together right behind its last source:
 - **Repair count.** `ceil(n × ov)`, at most what the code can build. The
   rounding is not carried into another frame, and there is no separate tail
   repair.
+- **Repair floor.** At a rung that aggregates (§7) a frame gets at least
+  `ampdu.max_num` repairs (6): as many as one aggregate holds packets. A
+  frame then survives the loss of any one transmission at every rung: one
+  packet where the rung flies singles (`ceil(n × ov)` is at least 1), one
+  aggregate where it aggregates. Without the floor an enh frame of fewer
+  than 21 packets has fewer than 6 repairs at overhead 0.25, and one lost
+  aggregate takes it whole. `RcAgent` sets the floor with every op
+  (`AppliedOp::min_repairs`, `SwConfig::min_repairs`); the GS reads each
+  frame's repair count from its packets, so nothing there follows it. The
+  bitrate formula counts the floor (§1): it costs bitrate only where frames
+  are small: about 2 % at MCS 4 / 20 MHz and MCS 2 / 40 MHz at 60 fps
+  (7 % at 90 fps, 12 % at 120 fps), 3 / 7 % one rung up at 90 / 120 fps,
+  and nothing above that.
 - **The code.** A systematic Reed-Solomon code over GF(256), built with an
   additive FFT (`common/src/rs_fft.cpp`) on the hot thread as the part ends.
   Any `n` of the part's packets rebuild it. Its cost grows with
