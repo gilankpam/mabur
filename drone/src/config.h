@@ -56,10 +56,6 @@ struct FecCfg {
   // One FEC symbol in one radio packet, both layers: 1405 bytes less the
   // packet header.
   int symbol_size() const { return kVideoSymbolSize; }
-  // Literal air overhead: the fraction of repair bytes over source bytes
-  // actually put on air, not a scaled command value — no uep_layer_overhead
-  // ladder translation. Default 0.5 matches the flattened reference ladder.
-  double base_overhead = 0.5;
   // Feed grouping: release sealed bodies to the TX writer in groups of N
   // (TxQueue wakeup batching) so URBs fill their
   // 3-descriptor cap and A-MPDU aggregates can form, instead of the

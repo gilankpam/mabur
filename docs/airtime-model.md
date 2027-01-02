@@ -103,7 +103,7 @@ enforced — the base layer is the one every frame depends on; bundle
 drone applies it directly to the two `UepEncoder` layers
 (`set_layer_overhead`, no per-frame redistribution). A pinned link uses
 `link.static_overhead_base` / `static_overhead_enh`; before the first op
-arrives the drone runs both layers at `fec.base_overhead` (0.5). The
+arrives the drone runs both layers at overhead 0.5 (not a setting). The
 values are actual overhead (0.5 = +50 % repair bytes).
 
 The pair is a jitter trade (§1): any base/enh difference is a

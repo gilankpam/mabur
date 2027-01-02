@@ -128,12 +128,10 @@ void parse_radio(const Value& j, RadioCfg& r) {
 }
 
 void parse_fec(const Value& j, FecCfg& f) {
-  check_known_keys(j, {"base_overhead", "feed_batch"}, "fec");
-  assign_if_present(j, "base_overhead", f.base_overhead, "fec");
+  check_known_keys(j, {"feed_batch"}, "fec");
   assign_if_present(j, "feed_batch", f.feed_batch, "fec");
   if (f.feed_batch < 0 || f.feed_batch > 8)
     fail("fec.feed_batch", "must be in [0,8] (0 = streaming push)");
-  if (f.base_overhead < 0.1 || f.base_overhead > 2.0) fail("fec.base_overhead", "must be in [0.1,2.0]");
 }
 
 void parse_encoder(const Value& j, EncoderCfg& e) {
@@ -583,7 +581,8 @@ void parse_air_clock(const Value& j, AirClockCfg& a) {
 }  // namespace
 
 std::array<UepLayerCfg, 2> Config::uep_layers() const {
-  return video_layers(fec.base_overhead);
+  // Both layers until the first commanded op sets the rung's own pair.
+  return video_layers(0.5);
 }
 
 Config load_config(const std::string& path, std::vector<std::string>* defaulted) {

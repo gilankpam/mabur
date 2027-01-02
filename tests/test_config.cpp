@@ -54,11 +54,10 @@ std::string what_of(const std::function<void()>& fn) {
 // is the built-in defaults.
 TEST(bundle_config_loads) {
   Config cfg = load_config(default_config_path());
-  // Loader behaviour, not a bundle value: every layer's overhead is
-  // exactly fec.base_overhead.
+  // Before the first commanded op both layers run at overhead 0.5.
   auto layers = cfg.uep_layers();
-  CHECK(layers[0].fec.overhead == cfg.fec.base_overhead);
-  CHECK(layers[1].fec.overhead == cfg.fec.base_overhead);
+  CHECK(layers[0].fec.overhead == 0.5);
+  CHECK(layers[1].fec.overhead == 0.5);
 }
 
 TEST(load_config_missing_file_throws) {
@@ -566,13 +565,6 @@ TEST(venc_gop_s_zero_means_no_periodic_refresh) {
   Config c = load_config(path.string());
   CHECK(c.venc.core.gop_s == 0.0);
   std::filesystem::remove(path);
-}
-
-TEST(uep_layers_overhead_is_literal_base_overhead) {
-  Config cfg;  // defaults: base_overhead = 0.5, literal
-  auto layers = cfg.uep_layers();
-  CHECK(layers[0].fec.overhead == cfg.fec.base_overhead);
-  CHECK(layers[1].fec.overhead == cfg.fec.base_overhead);
 }
 
 TEST(fec_symbol_is_the_video_symbol_on_both_layers) {
@@ -1183,7 +1175,7 @@ TEST(load_config_reports_defaulted_keys) {
   bool saw_blocks = false, saw_overhead = false;
   for (const std::string& d : defaulted) {
     if (d.rfind("fec.feed_batch", 0) == 0) saw_blocks = true;
-    if (d == "fec.base_overhead=0.500000") saw_overhead = true;
+    if (d.rfind("encoder.bitrate_max_kbps", 0) == 0) saw_overhead = true;
   }
   CHECK(!saw_blocks);
   CHECK(saw_overhead);
