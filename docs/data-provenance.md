@@ -1702,3 +1702,15 @@ every loss number from the send-order loss record. No wire change.
   `link.exact_loss` is on.
 - **`events.log`.** The header is `eventlog 4`, without `decide_on_loss`.
 - Compare step-down timing and counts across this date with that in mind.
+
+Same date, the ladder's small-sample rules (with `link.exact_loss`):
+
+- **No settle wait after a change of MCS.** The 150 ms residual blank and
+  the 300 ms `s3_settle_ms` gate apply only to a change that keeps the MCS.
+  A step down right after a promote (`s3_residual`, `residual` within
+  300 ms of the promote) is new in recordings from here on.
+- **Util is read over at least 100 packets.** `link.ctl.pre_fec_loss`,
+  `link.ctl.u`/`u3` and the `S` line's util columns are lower than the raw
+  ratio whenever the 500 ms window holds fewer than 100 packets of the
+  layer (low rungs, low frame rates, the first packets after a rung
+  change). `link.pre_fec_loss` (the OSD LOSS row) is still the raw ratio.

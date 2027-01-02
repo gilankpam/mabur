@@ -323,6 +323,11 @@ any rung and frame rate:
 - **Current rung only.** A frame heard at another MCS than the one now
   commanded was sent before the last change took effect; its packets and
   sources are left out of the four decision windows.
+- **At least 100 packets.** The two util ratios are taken over at least 100
+  packets (not a setting): a window holding fewer is read as if the missing
+  ones had arrived. One lost packet moves a reading by at most 1 % at any
+  rung and frame rate, and the first packets after a rung change cannot
+  read as heavy loss. Residual is not a ratio input: any dead frame counts.
 
 Without `link.exact_loss`, or with a relay card, the numbers come from the
 decoder's own counters, which wait for a packet count:
@@ -344,8 +349,11 @@ Either way:
 - **s3 liveness.** s3 is live only with at least 13 expected enh packets
   (not a setting) in the
   window, and only after `s3_settle_ms`
-  (default 300) has passed since the last transition. Enh silence (a shed,
-  the air gate) is therefore no information, not loss.
+  (default 300) has passed since the last transition. With `link.exact_loss`
+  a transition that changed the MCS has no such wait: the loss is known to
+  be the new rung's, so a promote that kills an enhance frame steps back
+  down at once. Enh silence (a shed, the air gate) is therefore no
+  information, not loss.
 
 **Loss rules.** Two settings, both on by default, act on a lost frame when it
 is known to be lost instead of when a timer or a counter window says so. Loss
@@ -380,7 +388,11 @@ follow-up demote. This is unconditional; there is no config switch.
    watermark. Without the blank, loss that already produced a demote would
    re-fire the instant path on every tick. The blank both clears the window
    and swallows deltas booked during the settle. 150 ms is one 50 ms
-   edge-detect tick, plus the horizon lag, plus margin.
+   edge-detect tick, plus the horizon lag, plus margin. With
+   `link.exact_loss` and a changed MCS the windows are cleared and only
+   the edge tick itself is swallowed (1 ms): old-rate frames are already
+   left out where they are booked. A change of width or overhead at the
+   same MCS cannot be told apart by rate and keeps the 150 ms.
 3. **Clears both util decision windows** (`s1_loss_cur`, `s3_loss_cur`,
    `blank_until(now)`, no swallow). Old-rung loss booked before the edge has
    already produced its demote. Without the clear, the fade regime's 100 ms
@@ -390,9 +402,10 @@ follow-up demote. This is unconditional; there is no config switch.
 
 Only the decision inputs are blanked. The S-line `resid`/`resid_cur`, the
 sideport and the RungStore still see the loss. The controller's own
-`s3_settle_ms` additionally gates when s3 may be READ after any transition.
+`s3_settle_ms` additionally gates when s3 may be READ after a transition
+whose loss cannot be attributed by rate (above).
 
-**Adaptive open-boundary blank.** While `SwDecoder`'s `wm_open_` is true,
+**Adaptive open-boundary blank** (without `link.exact_loss`). While `SwDecoder`'s `wm_open_` is true,
 `arr_stale_end()` returns `~0ull`. Every seq booked in that interval is
 therefore stale, and `s1_loss_cur`/`s3_loss_cur` get no new entries until
 the boundary closes on the first post-transition body. That normally takes
