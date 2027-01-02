@@ -1714,3 +1714,19 @@ Same date, the ladder's small-sample rules (with `link.exact_loss`):
   ratio whenever the 500 ms window holds fewer than 100 packets of the
   layer (low rungs, low frame rates, the first packets after a rung
   change). `link.pre_fec_loss` (the OSD LOSS row) is still the raw ratio.
+
+Same date, the hop verdict (`scanlog 10`):
+
+- **The `V` row drops `<recovered>`.** The verdict no longer reads FEC
+  repairs (`hop.verdict.recovered_x` and `recovered_min` are removed; a
+  file that carries them still starts). `flightreport.py` reads both
+  shapes by marker; `recovered` is `None` on `scanlog 10` rows.
+- **`impaired` (0x01) is rarer.** It was also set by a window whose repairs
+  ran above 3x their 5 s mean at under 3 % loss. A `scanlog <= 9`
+  recording shows more `unknown 01` windows than a `scanlog 10` one of the
+  same air.
+- **`link_loss_pct` in the `V` row** is the loss record's with
+  `link.exact_loss`: all settled packets of the worse layer, repairs
+  included, over at least 100 packets, booked as the packets are settled.
+  Before, it was sources only, 48 packets of the layer late, with no
+  minimum sample: low rungs read higher and later than now.
