@@ -30,9 +30,6 @@ feed_batch        = 1     # blocks handed to the radio together (1 = send each a
 bitrate_min_kbps   = 1000
 bitrate_max_kbps   = 24000
 airtime_budget     = 0.65  # share of the link's real capacity the video may use
-roi_threshold_kbps = 3000  # below this bitrate, apply roi_qp_low (only when [venc.roi] is enabled)
-roi_qp_low         = -24
-roi_qp_normal      = 0
 
 [venc]
 sensor_bin = "/etc/sensors/imx415_greg_fpvXIX_colortrans.bin"  # camera sensor tuning file
@@ -108,7 +105,6 @@ min_mcs_40 = 2             # ...and at 40 MHz
 shed_ms       = 25         # skip droppable enhance frames while the air backlog exceeds this
 efficiency_20 = [0.93, 0.88, 0.84, 0.80, 0.76, 0.76, 0.78, 0.76]  # at 20 MHz
 efficiency_40 = [0.77, 0.75, 0.75, 0.75, 0.74, 0.77, 0.76, 0.75]  # at 40 MHz
-body_us       = 0          # fixed extra airtime per transmission, in microseconds
 
 [record]
 # Onboard microSD recorder: a constant-bitrate copy of the camera on the

@@ -245,7 +245,7 @@ is done. Flight record of the cascade that motivated the shed:
 the TxQueue pop where the congestion shed cannot see it.
 
 **Pricing.** Every body pushed to the TxQueue books
-`bytes × 8 / (phy_rate(layer) × air_clock.efficiency_<bw>[mcs]) + air_clock.body_us`
+`bytes × 8 / (phy_rate(layer) × air_clock.efficiency_<bw>[mcs])`
 on a virtual air clock.
 - `efficiency_20`/`efficiency_40` are per-MCS tables of bench-measured
   delivered/nominal rate (`drone/src/air_rate.h`). `run_bitrate_policy`
@@ -284,8 +284,8 @@ never closes there.
 
 Ladder-side, this is the same contract as the congestion shed: enh silence
 is NoInfo to `s3_usable()` and the probe gate, never loss. It ORs with, and
-never touches, `failsafe_shed_` / `shed_level_`. `efficiency` and `body_us`
-are calibration knobs, fitted with mabur-ground's [`tools/bench/airdrain.py`](https://github.com/gilankpam/mabur-ground/blob/master/tools/bench/airdrain.py) `--model`.
+never touches, `failsafe_shed_` / `shed_level_`. `efficiency` is
+the calibration, fitted with mabur-ground's [`tools/bench/airdrain.py`](https://github.com/gilankpam/mabur-ground/blob/master/tools/bench/airdrain.py) `--model`.
 Flight record and the budget/efficiency fit:
 `docs/findings/2026-09-06-air-clock-flight.md`.
 
@@ -516,8 +516,8 @@ Records:
 
 ## RcAgent owns the encoder
 
-The encoder runs inside `maburd`. `RcAgent`'s three verbs
-(`set_bitrate_kbps`, `set_roi_qp`, `request_idr`) are direct calls into
+The encoder runs inside `maburd`. `RcAgent`'s verbs
+(`set_bitrate_kbps`, `set_fps`, `request_idr`) are direct calls into
 `venc_core` on the agent thread. The venc core is a pure mechanism with no
 encoder-local policy, and there is no `venc.bitrate` config key. The
 commanded rate is only ever the output of `run_bitrate_policy()`
@@ -744,16 +744,6 @@ observability only and does not gate the mode.
      (armed)` in the drone log) and check for a demote within about 5 s.
 
   Bench record: `docs/findings/2026-09-20-low-power-ladder-bench.md`.
-- **ROI interaction.** Entering low power trips `roi_low_`, because
-  1000 kbps is under `encoder.roi_threshold_kbps` (3000). RcAgent therefore
-  issues `set_roi_qp(-24)` on the way in and `set_roi_qp(0)` on the way
-  out.
-  - This is harmless only because the default `[venc.roi] enabled = false`
-    makes the ROI apply a no-op.
-  - Re-enable ROI and the low-power transition inherits the
-    rung-0-demote-IDR hazard: an IDR encoded at `roi_qp_low`.
-  - Telem/maburtop read `roi -24` for the whole disarmed period while ROI
-    does nothing.
 - **Observability.**
   - Telem flags bit7 → sideport `drone.low_power`.
   - maburtop shows `LP` on the SYS row and the DRONE panel's SoC line.

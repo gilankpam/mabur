@@ -29,7 +29,6 @@ feed_batch = 2
 shed_ms       = 25
 efficiency_20 = [0.93, 0.88, 0.84, 0.8, 0.76, 0.76, 0.78, 0.76]   # keep this comment
 efficiency_40 = [0.77, 0.75, 0.75, 0.75, 0.74, 0.77, 0.76, 0.75]
-body_us       = 0
 )";
 
 // Only efficiency_20 on file: stands in for the first capacity run at 40.
@@ -40,13 +39,11 @@ usb_vid    = 3034
 [air_clock]
 shed_ms       = 25
 efficiency_20 = [0.93, 0.88, 0.84, 0.8, 0.76, 0.76, 0.78, 0.76]
-body_us       = 0
 )";
 
 // [air_clock] has shed_ms but no efficiency line of either width.
 const char* kSampleNoEff = R"([air_clock]
 shed_ms = 25
-body_us = 0
 )";
 
 // No [air_clock] section at all: the line goes in through set_toml_key.

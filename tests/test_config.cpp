@@ -133,14 +133,6 @@ TEST(load_config_encoder_airtime_budget_out_of_range_throws_naming_field) {
   std::filesystem::remove(path);
 }
 
-TEST(load_config_encoder_roi_threshold_negative_throws_naming_field) {
-  auto path = write_temp_toml("[encoder]\nroi_threshold_kbps = -1\n");
-  std::string msg = what_of([&] { (void)load_config(path.string()); });
-  CHECK(!msg.empty());
-  CHECK(msg.find("encoder.roi_threshold_kbps") != std::string::npos);
-  std::filesystem::remove(path);
-}
-
 // ---- venc section / waybeam retirement ---------------------------------
 
 // A full, valid venc block, reused across the tests below.
@@ -173,10 +165,7 @@ TEST(venc_section_parses_and_validates) {
       "\n[encoder]\n"
       "bitrate_min_kbps = 1000\n"
       "bitrate_max_kbps = 20000\n"
-      "airtime_budget = 0.65\n"
-      "roi_threshold_kbps = 3000\n"
-      "roi_qp_low = 8\n"
-      "roi_qp_normal = 0\n");
+      "airtime_budget = 0.65\n");
   Config c = load_config(path.string());
   CHECK(c.venc.core.width == 1920);
   CHECK(c.venc.core.height == 1080);
@@ -1067,7 +1056,7 @@ TEST(ampdu_rejects_bad_values) {
 // delivers at each width (8 entries, HT mcs0..7, measured --
 // docs/findings/2026-09-17-bandwidth-sweep.md,
 // docs/findings/2026-09-23-bw40-sweep.md), priced into both the bitrate
-// policy and the air clock; body_us a fixed per-body cost. Absent = the
+// policy and the air clock. Absent = the
 // reference card's tables.
 TEST(air_clock_defaults_when_absent) {
   auto path = write_temp_toml("[link]\ntick_ms = 100\n");
@@ -1075,7 +1064,6 @@ TEST(air_clock_defaults_when_absent) {
   CHECK(c.air_clock.shed_ms == 25);
   CHECK((c.air_clock.efficiency_20 == std::array<double, 8>{0.93, 0.88, 0.84, 0.80, 0.76, 0.76, 0.78, 0.76}));
   CHECK((c.air_clock.efficiency_40 == std::array<double, 8>{0.77, 0.75, 0.75, 0.75, 0.74, 0.77, 0.76, 0.75}));
-  CHECK(c.air_clock.body_us == 0);
   std::filesystem::remove(path);
 }
 
@@ -1083,14 +1071,13 @@ TEST(air_clock_section_parses) {
   auto path = write_temp_toml(
       "[air_clock]\nshed_ms = 25\n"
       "efficiency_20 = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2]\n"
-      "efficiency_40 = [0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1]\nbody_us = 40\n");
+      "efficiency_40 = [0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1]\n");
   Config c = load_config(path.string());
   CHECK(c.air_clock.shed_ms == 25);
   const std::array<double, 8> eff20 = {0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2};
   const std::array<double, 8> eff40 = {0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1};
   CHECK(c.air_clock.efficiency_20 == eff20);
   CHECK(c.air_clock.efficiency_40 == eff40);
-  CHECK(c.air_clock.body_us == 40);
   std::filesystem::remove(path);
 }
 
@@ -1146,7 +1133,6 @@ TEST(air_clock_range_checks_name_the_key) {
   const Case cases[] = {
       {"[air_clock]\nshed_ms = -1\n", "air_clock.shed_ms"},
       {"[air_clock]\nshed_ms = 60001\n", "air_clock.shed_ms"},
-      {"[air_clock]\nbody_us = -5\n", "air_clock.body_us"},
   };
   for (const auto& k : cases) {
     auto path = write_temp_toml(k.toml);

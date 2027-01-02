@@ -347,8 +347,8 @@ bool RcAgent::idr_due(uint64_t now_ms, bool chain) {
   return true;
 }
 
-// Applies the MAX_RANGE operating point (profile_table()[MAX_RANGE_PROFILE]
-// via ladder_from). This is a state-transition apply (BOOT's initial op, or
+// Applies the MAX_RANGE operating point (MCS0 at the commanded width, via
+// ladder_from). This is a state-transition apply (BOOT's initial op, or
 // a LINKED->FAILSAFE entry), so it forces the bitrate policy to the robust
 // MCS0 floor bitrate immediately, bypassing the steady-state throttle and
 // hysteresis — failsafe means robust MCS + floor bitrate, and
@@ -601,16 +601,6 @@ void RcAgent::run_bitrate_policy(uint64_t now_ms, bool force) {
     } else {
       failed = true;
     }
-  }
-
-  bool now_low = kbps_i < cfg_.encoder.roi_threshold_kbps;
-  if (now_low != roi_low_) {
-    // Same rule, same reason: flipping roi_low_ before knowing the encoder
-    // took the QP would make the transition un-repeatable.
-    if (act_.set_roi_qp(now_low ? cfg_.encoder.roi_qp_low : cfg_.encoder.roi_qp_normal))
-      roi_low_ = now_low;
-    else
-      failed = true;
   }
   // Latched for tick()'s retry path. Cleared, not merely left alone, on a
   // clean run: the re-assert must go back to its 5 s cadence once the

@@ -81,7 +81,6 @@ class Actuator {
   // the rest of the flight (the waybeam-wedge failure mode, in-process
   // edition — memory: waybeam-bitrate-wedge).
   virtual bool set_bitrate_kbps(int) = 0;
-  virtual bool set_roi_qp(int) = 0;
   // Low-power mode: the encoder's frame rate. Same
   // contract as set_bitrate_kbps -- true iff the encoder took it; RcAgent
   // latches commanded_fps_ only on true and retries otherwise.
@@ -644,9 +643,8 @@ class RcAgent {
   bool have_last_bitrate_ = false;
   uint64_t last_bitrate_eval_ms_ = 0;
   bool have_last_bitrate_eval_ = false;
-  bool roi_low_ = false;
-  // Set by run_bitrate_policy() whenever one of its three encoder verbs --
-  // set_fps() (low-power mode only), set_bitrate_kbps() or set_roi_qp() --
+  // Set by run_bitrate_policy() whenever one of its encoder verbs --
+  // set_fps() (low-power mode only) or set_bitrate_kbps() --
   // returns false, cleared when all of them are in the state the policy
   // wants. Drives the per-tick retry half of the periodic re-assert (see
   // kReassertMs / tick()).

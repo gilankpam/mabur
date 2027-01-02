@@ -23,15 +23,14 @@ using namespace mabur::rc;
 
 namespace {
 
-// Records every Actuator call for inspection by the tests. bitrate_ok /
-// roi_ok simulate an encoder that refuses a verb (a transient MI failure on
+// Records every Actuator call for inspection by the tests. bitrate_ok
+// simulates an encoder that refuses a verb (a transient MI failure on
 // the real drone): the ATTEMPT is still recorded, so a test can tell "not
 // called" from "called and refused".
 struct MockActuator : Actuator {
   std::vector<AppliedOp> applied;
   std::vector<std::vector<uint8_t>> controls;
   std::vector<int> bitrates;
-  std::vector<int> roi_qps;
   std::vector<int> fps;
   bool fps_ok = true;
   // Verb order log: "fps" / "bitrate" in call order (the low-power
@@ -39,7 +38,6 @@ struct MockActuator : Actuator {
   std::vector<std::string> verbs;
   int idr_calls = 0;
   bool bitrate_ok = true;
-  bool roi_ok = true;
   std::vector<uint8_t> retunes;
   // Parallel to `retunes` (same index): the reason literal the agent
   // passed with each move. Kept separate so channel assertions stay
@@ -57,10 +55,6 @@ struct MockActuator : Actuator {
     fps.push_back(f);
     verbs.push_back("fps");
     return fps_ok;
-  }
-  bool set_roi_qp(int qp) override {
-    roi_qps.push_back(qp);
-    return roi_ok;
   }
   void request_idr() override { ++idr_calls; }
   void retune(uint8_t ch, const char* reason) override {
@@ -87,9 +81,6 @@ Config make_cfg() {
   cfg.encoder.airtime_budget = 0.65;
   cfg.encoder.bitrate_min_kbps = 1000;
   cfg.encoder.bitrate_max_kbps = 20000;
-  cfg.encoder.roi_threshold_kbps = 3000;
-  cfg.encoder.roi_qp_low = 8;
-  cfg.encoder.roi_qp_normal = 0;
   // These tests check the agent's arithmetic at nominal PHY rates, not the
   // flight tuning: pin the efficiency tables to 1.0 and the shed off.
   cfg.air_clock.efficiency_20.fill(1.0);
@@ -2292,40 +2283,6 @@ TEST(refused_bitrate_is_retried_next_policy_tick_then_latched) {
   auto r3 = make_rcf_wire(3, profile_byte, 8, vtx);
   agent.on_rc_frame(r3.data(), r3.size(), 1400);
   CHECK(act.bitrates.size() == 3);
-}
-
-// 16. Same rule for the ROI QP: roi_low_ flips only once the encoder has
-// taken the value, so a refused transition is re-attempted.
-// REVERT CHECK: flip roi_low_ before the call and the second leg sees no
-// retry (roi_qps.size() stays 1).
-TEST(refused_roi_qp_is_retried_next_policy_tick) {
-  Config cfg = make_cfg();
-  cfg.encoder.airtime_budget = 0.60;
-  cfg.encoder.bitrate_max_kbps = 10000;
-  MockActuator act;
-  RcAgent agent(cfg, act);
-
-  // MAX_RANGE (mcs0/ov1.00) = 1300 kbps, under roi_threshold_kbps (3000), so
-  // the BOOT apply is a normal->low ROI transition.
-  act.roi_ok = false;
-  agent.tick(0, RadioHealth{});
-  const uint32_t vtx = ack_agent(agent, act);  // pending pair; the first RCF links
-  REQUIRE(act.roi_qps.size() == 1);
-  CHECK(act.roi_qps.back() == cfg.encoder.roi_qp_low);
-
-  // Still "normal" as far as the agent knows, so the next policy run at the
-  // same low bitrate re-attempts the same transition.
-  act.roi_ok = true;
-  uint8_t mcs0 = encode_profile(PhyMode::HT, 0, 20);
-  auto r1 = make_rcf_wire(1, mcs0, 16, vtx);  // ov 1.00, same op
-  agent.on_rc_frame(r1.data(), r1.size(), 100);
-  REQUIRE(act.roi_qps.size() == 2);
-  CHECK(act.roi_qps.back() == cfg.encoder.roi_qp_low);
-
-  // Latched now: no further transition at the same operating point.
-  auto r2 = make_rcf_wire(2, mcs0, 16, vtx);
-  agent.on_rc_frame(r2.data(), r2.size(), 1400);
-  CHECK(act.roi_qps.size() == 2);
 }
 
 // 17. The pacer's "have I ever fired" state is a companion flag, not a

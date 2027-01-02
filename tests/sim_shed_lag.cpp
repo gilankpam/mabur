@@ -88,7 +88,6 @@ struct TimedActuator : Actuator {
   std::vector<uint8_t> last_control;  // the newest frame the drone sent (DISC_ACK)
   void send_control(const std::vector<uint8_t>& f) override { last_control = f; }
   bool set_bitrate_kbps(int kbps) override { bitrates.push_back({now, kbps}); return true; }
-  bool set_roi_qp(int) override { return true; }
   bool set_fps(int) override { return true; }
   void request_idr() override { ++idr_calls; }
   void retune(uint8_t, const char*) override {}
@@ -103,9 +102,6 @@ Config make_cfg() {
   cfg.encoder.airtime_budget = 0.65;
   cfg.encoder.bitrate_min_kbps = 1000;
   cfg.encoder.bitrate_max_kbps = 20000;
-  cfg.encoder.roi_threshold_kbps = 3000;
-  cfg.encoder.roi_qp_low = 8;
-  cfg.encoder.roi_qp_normal = 0;
   // These tests check the agent's arithmetic at nominal PHY rates, not the
   // flight tuning: pin the efficiency tables to 1.0 and the shed off.
   cfg.air_clock.efficiency_20.fill(1.0);
