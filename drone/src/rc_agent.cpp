@@ -657,8 +657,8 @@ void RcAgent::run_bitrate_policy(uint64_t now_ms, bool force) {
 //    (expected symbol, never arrived), which books them as residual and
 //    demotes -- 5->4->3->2 in 450 ms at 36 dB SNR, each step an IDR into a
 //    queue that was already full. Shedding enh at half-cap lands BEFORE the
-//    first drop, and a shed is invisible to the ladder (no s3 traffic, no
-//    s3 decision -- LadderController::s3_usable). Half the cap is burst
+//    first drop, and a shed is invisible to the ladder (no enh traffic, no
+//    enh decision -- LadderController::enh_usable). Half the cap is burst
 //    headroom: one agg-6 feed batch is a few bodies, one IDR at rung 5 is
 //    ~60-70 bodies; the tick is 100 ms and the queue drains 200+ bodies/s
 //    at any rung, so a false shed costs one 2 s enh gap, a late one costs

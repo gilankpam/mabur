@@ -1683,7 +1683,7 @@ With `link.exact_loss` (the default, off with a relay card) the GS reads
 every loss number from the send-order loss record. No wire change.
 
 - **Pre-FEC loss** (`link.pre_fec_loss`, `link.ctl.pre_fec_loss`, the `S`
-  line's util and s3 columns in `ctl.log`) counts every settled packet,
+  line's util columns in `ctl.log`) counts every settled packet,
   repairs included, and is booked within a millisecond of the next packet
   heard. Before, it counted sources only, 48 packets of the layer later.
 - **Residual loss** (`link.residual_loss`, `link.attrib.residual_cur`,
@@ -1706,11 +1706,11 @@ every loss number from the send-order loss record. No wire change.
 Same date, the ladder's small-sample rules (with `link.exact_loss`):
 
 - **No settle wait after a change of MCS.** The 150 ms residual blank and
-  the 300 ms `s3_settle_ms` gate apply only to a change that keeps the MCS.
-  A step down right after a promote (`s3_residual`, `residual` within
+  the 300 ms `enh_settle_ms` gate apply only to a change that keeps the MCS.
+  A step down right after a promote (`enh_residual`, `residual` within
   300 ms of the promote) is new in recordings from here on.
 - **Util is read over at least 100 packets.** `link.ctl.pre_fec_loss`,
-  `link.ctl.u`/`u3` and the `S` line's util columns are lower than the raw
+  `link.ctl.u`/`util_enh` and the `S` line's util columns are lower than the raw
   ratio whenever the 500 ms window holds fewer than 100 packets of the
   layer (low rungs, low frame rates, the first packets after a rung
   change). `link.pre_fec_loss` (the OSD LOSS row) is still the raw ratio.
@@ -1756,3 +1756,22 @@ Same date, the repair floor:
   rung, high frame rate, a still scene): `fec.log` `r` and the repair share
   of `link.air_pct` rise, and dead enh frames (`events.log` `X` rows) after
   a short hit are rarer than before at the same rung.
+
+Same date, the layer names (GS only, no wire change):
+
+- **"s1" and "s3" are "base" and "enh".** The old names were the stream
+  ids the two layers had before 2026-08-29.
+- **GS config.** `link.s3_demote`, `link.s3_down_util` and
+  `link.s3_settle_ms` are `link.enh_demote`, `link.enh_down_util` and
+  `link.enh_settle_ms`. A file that carries an old name still starts, and
+  the old key's value is not read: the new key takes its default.
+- **`ctl.log`.** The header is `ctllog 14`. The `E` reasons `s3_residual`
+  and `s3_util` are `enh_residual` and `enh_util`; no column moved.
+  `flightreport.py` shows the new names for older recordings too.
+- **Sideport.** `link.ctl.util3` is `link.ctl.util_enh`;
+  `link.ctl.counters.demotes_s3_residual` and `demotes_s3_util` are
+  `demotes_enh_residual` and `demotes_enh_util`; `link.rungs[]`'s `u3` and
+  `resid3` are `u_enh` and `resid_enh`; the last event's reason strings
+  follow `ctl.log`.
+- The per-card `classes.s0` and `classes.s1` keep their names: those are
+  the stream ids of today (0 base, 1 enh).

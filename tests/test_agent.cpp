@@ -954,7 +954,7 @@ TEST(congestion_shed_escalates_and_recovers) {
 // loss at the GS, which booked them as residual and demoted 5->4->3->2 in
 // 450 ms at 36 dB SNR (flight-0011 @88 s / @102 s). A queue at
 // or past half its cap must shed the enh layer BEFORE the first drop (a
-// shed is invisible to the ladder: no s3 traffic, no s3 decision); below
+// shed is invisible to the ladder: no enh traffic, no enh decision); below
 // that it must not. Same 2 s clean decay as the USB trigger. REVERT CHECK:
 // ignore txq_depth/txq_cap in run_congestion_guard and the t=100 tick
 // leaves shed[1] false.

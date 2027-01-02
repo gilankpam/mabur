@@ -312,7 +312,7 @@ burst_ms = 20   # bucket depth, ms of air at the current op; 1..200
   order. With `link.exact_loss` a dead base frame is the ladder's loss whether
   or not the re-send then saves it (`docs/link-adaptation.md` "Loss rules").
 - **Residual inputs** use `abandoned + syms_retx` on both paths
-  ([`gs/src/ladder_residual.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/ladder_residual.cpp), the s3 path in [`gs/src/link_health.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/link_health.cpp)).
+  ([`gs/src/ladder_residual.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/ladder_residual.cpp), the enh path in [`gs/src/link_health.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/link_health.cpp)).
   A retx-filled symbol counts as loss even if its direct copy arrives
   later, symmetric with `recovered`.
 - **Latency anchor.** When fragment 0 of an AU arrived in a retx body

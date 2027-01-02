@@ -16,7 +16,7 @@ namespace mabur {
 // behind the newest -- no dependence on decoder progress.
 //
 // Counters are monotonic and never rewound: a downstream sliding window
-// (gs/src/s1_loss.h) treats a backward step as a counter reset. A symbol
+// (gs/src/loss_window.h) treats a backward step as a counter reset. A symbol
 // heard after its seq was booked missing counts `late` and is NOT un-booked.
 class ArrivalTracker {
  public:
