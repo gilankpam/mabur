@@ -162,7 +162,7 @@ always win. There is no probe state machine to abort.
   `S1LossWindow`, scored against the CANDIDATE rung's enh budget
   (`budget_enh_for(idx + 1)`), never the current rung's.
 - **Threshold.** A sample is Clean at `u_probe <= link.probe.max_util`.
-  When the key is absent, the threshold is `down_util`.
+  A settings file that leaves the key out gets 0.05.
 - **Sample floor.** A sample needs at least 4 expected probes to count. It
   is not a setting.
 - **Silence.** With no usable sample for `link.probe.silence_ms`, the gate
