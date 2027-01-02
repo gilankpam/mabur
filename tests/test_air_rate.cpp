@@ -38,4 +38,57 @@ TEST(delivered_rate_ones_tables_are_nominal) {
   }
 }
 
+
+namespace {
+AirClockCfg flight_tables() {
+  AirClockCfg c;
+  c.efficiency_20 = {0.93, 0.88, 0.84, 0.80, 0.76, 0.76, 0.78, 0.76};
+  c.efficiency_40 = {0.77, 0.75, 0.75, 0.75, 0.74, 0.77, 0.76, 0.75};
+  return c;
+}
+double solve(uint8_t mcs, int fps, const AirClockCfg& c) {
+  const auto l = rc::ladder_from(rc::PhyMode::HT, mcs, 20);
+  return bitrate_for_air_share(0.70, 100.0, 100000.0, l[0], l[1], 0.5, 0.25, fps, 0.6, c);
+}
+}  // namespace
+
+// A packet costs its bytes at the nominal rate plus what a full-size packet
+// loses to the efficiency table: a full packet comes out at the delivered rate.
+TEST(a_full_packet_flies_at_the_delivered_rate_and_a_short_one_pays_the_same_fixed_cost) {
+  const AirClockCfg c = flight_tables();
+  const auto l = rc::ladder_from(rc::PhyMode::HT, 5, 20);
+  const double full = 1405.0;
+  CHECK(std::abs(packet_air_s(l[0], full, c) - 8.0 * full / (52.0 * 0.76) / 1e6) < 1e-12);
+  const double fixed = packet_air_s(l[0], full, c) - 8.0 * full / 52.0 / 1e6;
+  CHECK(std::abs(packet_air_s(l[0], 300.0, c) - (8.0 * 300.0 / 52.0 / 1e6 + fixed)) < 1e-12);
+}
+
+// The solved bitrate fills the asked share at every rung and frame rate.
+// The values are from an independent calculation of the same model.
+TEST(the_solved_bitrate_fills_the_asked_share_of_the_air) {
+  const AirClockCfg c = flight_tables();
+  const struct { uint8_t mcs; int fps; double kbps; } want[] = {
+      {0, 60, 2472}, {0, 120, 2039}, {2, 90, 7043}, {5, 60, 18628}};
+  for (const auto& w : want) {
+    const double k = solve(w.mcs, w.fps, c);
+    CHECK(std::abs(k - w.kbps) < 2.0);
+    const auto l = rc::ladder_from(rc::PhyMode::HT, w.mcs, 20);
+    CHECK(std::abs(video_air_share(k, l[0], l[1], 0.5, 0.25, w.fps, 0.6, c) - 0.70) < 1e-3);
+  }
+}
+
+// Bytes x (1 + overhead) misses what small frames cost: the same bitrate
+// takes more air at a higher frame rate, so the solved bitrate is lower.
+TEST(a_higher_frame_rate_leaves_less_bitrate_at_the_same_share) {
+  const AirClockCfg c = flight_tables();
+  const auto l = rc::ladder_from(rc::PhyMode::HT, 0, 20);
+  CHECK(video_air_share(2807, l[0], l[1], 0.5, 0.25, 120, 0.6, c) >
+        video_air_share(2807, l[0], l[1], 0.5, 0.25, 60, 0.6, c) + 0.08);
+  CHECK(solve(0, 120, c) < solve(0, 60, c));
+  // The limits hold: nothing fits -> the floor, everything fits -> the cap.
+  CHECK(bitrate_for_air_share(0.01, 1000.0, 20000.0, l[0], l[1], 0.5, 0.25, 60, 0.6, c) == 1000.0);
+  const auto top = rc::ladder_from(rc::PhyMode::HT, 7, 40);
+  CHECK(bitrate_for_air_share(0.70, 1000.0, 20000.0, top[0], top[1], 0.5, 0.25, 60, 0.6, c) == 20000.0);
+}
+
 MTEST_MAIN

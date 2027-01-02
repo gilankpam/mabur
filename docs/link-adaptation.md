@@ -223,10 +223,17 @@ A body the drone's TxQueue throws away before sending therefore looks
 exactly like an RF loss, and the ladder would demote for it.
 
 `RcAgent::run_congestion_guard` therefore sheds the enh layer when the
-TxQueue is at or past **half its cap**:
+TxQueue is at or past **half its cap**, or holds **twice
+`air_clock.shed_ms` of air** (50 ms by default), whichever comes first:
 - It is level-triggered, sampled on the agent tick, and reads
   `RadioHealth::txq_depth`/`txq_cap` (`kTxqShedNum/kTxqShedDen` = 1/2 in
   `drone/src/rc_agent.cpp`).
+- The air a queue holds is its depth × one full packet's air time at the
+  rung in force (`packet_air_s`, `drone/src/air_rate.h`). Half the cap is
+  17 ms of air at MCS 5 / 40 MHz and 240 ms at MCS 0 / 20 MHz, so the time
+  bound is the one that acts below about 29 Mb/s delivered (MCS 0-3 at
+  20 MHz, MCS 0-1 at 40 MHz). `air_clock.shed_ms` 0 leaves the depth rule
+  alone.
 - It also fires on a USB-failure trigger.
 - The shed is applied at the UEP encoder before anything is queued, so
   there is no frame id and no expected symbol. The GS sees enh silence,
@@ -514,20 +521,24 @@ encoder-local policy, and there is no `venc.bitrate` config key. The
 commanded rate is only ever the output of `run_bitrate_policy()`
 (`drone/src/rc_agent.cpp`):
 
-    kbps = 1000 × encoder.airtime_budget
-           / [ 0.60·(1+ov_base)/rate_b + 0.40·(1+ov_enh)/rate_e ]
+    kbps = the highest bitrate whose video takes encoder.airtime_budget
+           of the air at this rung and frame rate
 
-where:
-- `rate_b`/`rate_e` are each layer's DELIVERED rate in Mb/s
-  (`delivered_mbps()`, nominal × `air_clock.efficiency_<bw>[mcs]`);
-- 0.60 is the fixed base byte share `kShareBase`;
-- `ov_base`/`ov_enh` is the commanded pair, or the :8301 override when it
-  is armed.
+where the air the video takes is computed from a model of the sender
+(`video_air_share`, `drone/src/air_rate.h`):
+- each frame cut into equal-size packets, with its repair count rounded up;
+- every packet with its header and per-packet cost, at the DELIVERED rate
+  (nominal × `air_clock.efficiency_<bw>[mcs]`);
+- one probe packet after every frame, counted whether or not a probe is
+  commanded;
+- 0.60 of the bytes in the base layer (`kShareBase`);
+- `ov_base`/`ov_enh` the commanded pair, or the :8301 override when it
+  is armed;
+- the frame rate the drone commands (`venc.fps`, or `low_power.fps`).
 
 The result is clamped to `encoder.bitrate_min_kbps`/`bitrate_max_kbps`,
-`min()`-capped by low-power mode, and rounded to 100. Bundle values are
-budget 0.65 and 1000–24000 kbps. Code defaults are 0.60 and 2000–10000.
-See `docs/airtime-model.md` §1 and §7.
+`min()`-capped by low-power mode, and rounded to 100. Defaults are budget
+0.70 and 1000–24000 kbps. See `docs/airtime-model.md` §1 and §7.
 
 - **Failed verbs are visible and retried.** Each verb returns real status,
   and RcAgent latches "what the encoder is running" only on success. One

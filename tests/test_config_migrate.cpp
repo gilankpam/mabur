@@ -93,7 +93,7 @@ TEST(changed_value_survives_with_comment) {
 
 TEST(default_in_other_spelling_is_pruned) {
   const MigrateResult r =
-      migrate(std::string(kVenc) + "fps=60\n[encoder]\nairtime_budget = 0.650\n");
+      migrate(std::string(kVenc) + "fps=60\n[encoder]\nairtime_budget = 0.700\n");
   REQUIRE(r.ok);
   CHECK(r.text == std::string(kVenc) + "[encoder]\n");
 }

@@ -1684,7 +1684,7 @@ TEST(absent_section_reports_each_default_value) {
     return std::find(defaulted.begin(), defaulted.end(), d) != defaulted.end();
   };
   CHECK(has("air_clock.shed_ms=25"));
-  CHECK(has("encoder.airtime_budget=0.650000"));
+  CHECK(has("encoder.airtime_budget=0.700000"));
   CHECK(has("record.size=1920x1080"));
   std::filesystem::remove(p);
 }

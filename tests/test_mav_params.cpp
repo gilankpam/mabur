@@ -57,7 +57,7 @@ TEST(reads_every_row_of_the_default_bundle) {
   CHECK(rd(c, 2).s == "60@1920x1080/binned");  // venc.fps + venc.size + venc.binning
   CHECK(rd(c, 3).i == 4);               // venc.slices
   CHECK(rd(c, 4).i == 24000);           // encoder.bitrate_max_kbps
-  CHECK(std::fabs(rd(c, 5).f - 0.65f) < 1e-6f);
+  CHECK(std::fabs(rd(c, 5).f - 0.70f) < 1e-6f);
   CHECK(rd(c, 6).b == true);            // record.enable
   CHECK(rd(c, 7).i == 40000 && rd(c, 8).i == 60 && rd(c, 9).s == "1920x1080");
   CHECK(rd(c, 10).b == false && rd(c, 11).b == true);

@@ -221,11 +221,10 @@ TEST(boot_first_tick_applies_max_range_and_moves_to_rendezvous) {
   CHECK(op.shed[1] == true);
 
   // BOOT's initial MAX_RANGE apply forces the bitrate policy to the robust
-  // MCS0 floor immediately. Both slots are mcs0 (base clamps at 0), so the
-  // blend collapses to the single-rate case: denom = (1+ov)/rate =
-  // 3.0/6.5 = 0.46154, kbps = 1000*0.65/0.46154 = 1408.33 -> rounds to 1400.
+  // MCS0 floor immediately: both slots mcs0, overhead 2.0, 60 fps, 65 % of
+  // the air (air_rate.h's video_air_share) -> 1200.
   REQUIRE(!act.bitrates.empty());
-  CHECK(act.bitrates.back() == 1400);
+  CHECK(act.bitrates.back() == 1200);
 }
 
 // 2. Link pairing: a DISC only elicits a DISC_ACK. It
@@ -638,17 +637,17 @@ TEST(rcf_apply_computes_ladder_fec_and_bitrate) {
   CHECK(op.fec_ov_enh > 0.499 && op.fec_ov_enh < 0.501);
 
   REQUIRE(!act.bitrates.empty());
-  CHECK(act.bitrates.back() == 8500);
+  CHECK(act.bitrates.back() == 7700);
 }
 
 // 3b. Per-MCS efficiency (docs/findings/2026-09-17-bandwidth-sweep.md): the
 // policy prices each layer at nominal × air_clock.efficiency_<bw>[mcs], so
 // the budget is a fraction of the capacity the link DELIVERS. Same op as 3
-// (20 MHz) with efficiency_20[2] = 0.5: both rate terms halve, kbps
-// 8450 -> 4225 -> 4200. Entries for other MCS must not leak in.
+// (20 MHz) with efficiency_20[2] and [3] = 0.5 (the rung and the rate its
+// probe flies at): 7700 -> 3400. Entries for other MCS must not leak in.
 TEST(bitrate_policy_prices_at_delivered_rate) {
   Config cfg = make_cfg();
-  cfg.air_clock.efficiency_20 = {0.1, 0.1, 0.5, 0.1, 0.1, 0.1, 0.1, 0.1};
+  cfg.air_clock.efficiency_20 = {0.1, 0.1, 0.5, 0.5, 0.1, 0.1, 0.1, 0.1};
   MockActuator act;
   RcAgent agent(cfg, act);
   agent.tick(0, RadioHealth{});
@@ -657,7 +656,7 @@ TEST(bitrate_policy_prices_at_delivered_rate) {
   auto wire = make_rcf_wire(1, encode_profile(PhyMode::HT, 2, 20), 8, vtx);
   agent.on_rc_frame(wire.data(), wire.size(), 100);
   REQUIRE(!act.bitrates.empty());
-  CHECK(act.bitrates.back() == 4200);
+  CHECK(act.bitrates.back() == 3400);
 }
 
 // 3a. AppliedOp carries the RCF's base/enh overheads as a genuine PAIR, not
@@ -684,16 +683,14 @@ TEST(applied_op_carries_distinct_base_enh_overhead_pair) {
 
 // 3b. The clamp, isolated from the mcs2 case above: profile mcs5 ->
 // BASE=mcs5, ENH=mcs5 (52 Mbps, both slots — same-rate ruling). cfg:
-// airtime_budget 0.60, ov (RCF literal) 0.50 on both pair members.
-// denom = 0.6*1.5/52 + 0.4*1.5/52 = 0.028846, kbps =
-// 1000*0.60/0.028846 = 20800 -> clamps to bitrate_max_kbps (20000, raised
-// here from the prod default 10000). Same-rate plus an equal pair makes
-// the share weighting cancel, so this case only proves the clamp; 3d
-// exercises the weighting via a distinct pair.
+// airtime_budget 0.60, ov (RCF literal) 0.50 on both pair members: the
+// air holds 19800, which clamps to bitrate_max_kbps (15000 here). This
+// case only proves the clamp; 3d exercises the weighting via a distinct
+// pair.
 TEST(bitrate_policy_clamps_to_bitrate_max) {
   Config cfg = make_cfg();
   cfg.encoder.airtime_budget = 0.60;
-  cfg.encoder.bitrate_max_kbps = 20000;
+  cfg.encoder.bitrate_max_kbps = 15000;
   MockActuator act;
   RcAgent agent(cfg, act);
   agent.tick(0, RadioHealth{});  // BOOT -> RENDEZVOUS
@@ -705,13 +702,12 @@ TEST(bitrate_policy_clamps_to_bitrate_max) {
 
   CHECK(agent.state() == RcAgent::State::LINKED);
   REQUIRE(!act.bitrates.empty());
-  CHECK(act.bitrates.back() == 20000);
+  CHECK(act.bitrates.back() == 15000);
 }
 
 // 3c. MAX_RANGE degenerate case: both ladder slots are mcs0 (base clamps at
 // 0) and both pair members are 2.0, so the weighting cancels and the
-// failsafe floor bitrate must be unchanged by the policy rewrites.
-// denom = (1+2.0)/6.5 = 0.46154, kbps = 1000*0.60/0.46154 = 1300.0.
+// the failsafe floor at 60 % of the air is 1100.
 TEST(bitrate_policy_failsafe_degenerates_to_single_rate) {
   Config cfg = make_cfg();
   cfg.encoder.airtime_budget = 0.60;
@@ -722,7 +718,7 @@ TEST(bitrate_policy_failsafe_degenerates_to_single_rate) {
 
   CHECK(agent.state() == RcAgent::State::RENDEZVOUS);
   REQUIRE(!act.bitrates.empty());
-  CHECK(act.bitrates.back() == 1300);
+  CHECK(act.bitrates.back() == 1100);
 }
 
 // 3d. The commanded overhead PAIR is weighted by the FIXED base share
@@ -732,12 +728,8 @@ TEST(bitrate_policy_failsafe_degenerates_to_single_rate) {
 // factors out of the weighted sum entirely and the share is unobservable —
 // this test therefore uses a DISTINCT pair (ov_base=0.5, ov_enh=1.0), which
 // is what makes both the weight and the ov->weight pairing testable.
-//   denom = f0*(1+ovb)/rate + (1-f0)*(1+ove)/rate
-//         = [0.60*1.50 + 0.40*2.00]/52 = 1.70/52 = 0.0326923
-//   kbps  = 1000*0.60/0.0326923 = 18352.9 -> round100 = 18400.
-// Contrast wrong wirings, both of which land elsewhere:
-//   - swap ovb/ove: [0.60*2.00 + 0.40*1.50]/52 = 1.80/52 -> 17300.
-//   - fb left at 0.50 (share constant not applied): 1.75/52 -> 17800.
+// The air holds 17400 for this pair. A wrong wiring lands elsewhere:
+// ovb/ove swapped gives 16500.
 TEST(bitrate_policy_weights_pair_by_fixed_share) {
   Config cfg = make_cfg();
   cfg.encoder.airtime_budget = 0.60;
@@ -755,7 +747,7 @@ TEST(bitrate_policy_weights_pair_by_fixed_share) {
 
   CHECK(agent.state() == RcAgent::State::LINKED);
   REQUIRE(!act.bitrates.empty());
-  CHECK(act.bitrates.back() == 18400);
+  CHECK(act.bitrates.back() == 17400);
 }
 
 // 3e. The target is a pure function of the operating point: the SAME op
@@ -787,9 +779,8 @@ TEST(bitrate_policy_is_constant_for_a_fixed_op) {
   std::set<int> distinct(act.bitrates.begin(), act.bitrates.end());
   // MAX_RANGE's boot floor, then the one steady-state value for this op.
   CHECK(distinct.size() == 2);
-  //   denom = [0.60*(1+1.0) + 0.40*(1+0.25)]/26 = 1.70/26 = 0.0653846
-  //   kbps  = 600/0.0653846 = 9176.5 -> round100 = 9200.
-  CHECK(act.bitrates.back() == 9200);
+  // mcs3, overheads 1.0 / 0.25, 60 % of the air.
+  CHECK(act.bitrates.back() == 8500);
 }
 
 // 4. Stale seq (same seq again, then seq-1) -> no new apply_op (generation
@@ -861,11 +852,11 @@ TEST(failsafe_and_rendezvous_timers_fire_exactly) {
   CHECK(op.fec_ov_enh > 1.999 && op.fec_ov_enh < 2.001);
 
   // LINKED->FAILSAFE entry forces the bitrate policy to the MCS0 floor
-  // (1400 kbps) immediately, bypassing the steady-state throttle/hysteresis
-  // — the encoder must not keep flooding at the last LINKED bitrate (8500)
+  // (1200 kbps) immediately, bypassing the steady-state throttle/hysteresis
+  // — the encoder must not keep flooding at the last LINKED bitrate
   // once the radio has dropped to the robust MAX_RANGE profile.
   REQUIRE(!act.bitrates.empty());
-  CHECK(act.bitrates.back() == 1400);
+  CHECK(act.bitrates.back() == 1200);
 
   agent.tick(30999, RadioHealth{});
   CHECK(agent.state() == RcAgent::State::FAILSAFE);
@@ -1000,6 +991,44 @@ TEST(txq_pressure_sheds_enh_before_drops) {
   agent.tick(2300, h);  // 2000 ms since the last pressure tick: level 1 -> 0
   CHECK(agent.state() == RcAgent::State::LINKED);
   CHECK(agent.current().shed[1] == false);
+}
+
+// 9a2. At a low rung half the queue is a quarter second of air: the queue
+// holding twice air_clock.shed_ms of air is pressure there, well before it
+// is half full. At mcs0/20 a full packet is 1.73 ms (tables at 1.0), so
+// 50 ms is 29 packets. REVERT CHECK (depth rule only): 40 packets of 255
+// leave shed[1] false.
+TEST(txq_pressure_is_air_time_at_a_low_rung) {
+  Config cfg = make_cfg();
+  cfg.air_clock.shed_ms = 25;
+  MockActuator act;
+  RcAgent agent(cfg, act);
+  agent.tick(0, RadioHealth{});
+  const uint32_t vtx = ack_agent(agent, act);
+  auto wire = make_rcf_wire(1, encode_profile(PhyMode::HT, 0, 20), 8, vtx);
+  agent.on_rc_frame(wire.data(), wire.size(), 0);
+  REQUIRE(agent.current().shed[1] == false);
+
+  RadioHealth h;
+  h.txq_cap = 255;
+  h.txq_depth = 20;   // 35 ms of air
+  agent.tick(100, h);
+  CHECK(agent.current().shed[1] == false);
+  h.txq_depth = 40;   // 69 ms of air, a sixth of the queue
+  agent.tick(200, h);
+  CHECK(agent.current().shed[1] == true);
+
+  // The same 40 packets at mcs5/20 are 9 ms of air: no pressure.
+  Config cfg5 = make_cfg();
+  cfg5.air_clock.shed_ms = 25;
+  MockActuator act5;
+  RcAgent top(cfg5, act5);
+  top.tick(0, RadioHealth{});
+  const uint32_t vtx5 = ack_agent(top, act5);
+  auto w5 = make_rcf_wire(1, encode_profile(PhyMode::HT, 5, 20), 8, vtx5);
+  top.on_rc_frame(w5.data(), w5.size(), 0);
+  top.tick(100, h);
+  CHECK(top.current().shed[1] == false);
 }
 
 // 9b. FAILSAFE entry forces shed[1]; a subsequent congestion-guard reapply
@@ -1155,23 +1184,12 @@ TEST(demote_cascade_sheds_every_decrease_immediately) {
   // ctl-0020-shaped cascade at RCF cadence: each step's lower target must
   // go out on the SAME on_rc_frame call, throttle stamp notwithstanding.
   struct Step { uint8_t mcs, ov16; int kbps; };
-  // Re-derived for the same-rate ruling (both slots ride the scored mcs,
-  // fb=0.5, budget 0.65, no feed). mcs4/ov0.25 (the old step 1) now
-  // computes to 20280 -> clamps to 20000, identical to the top rung above
-  // it, so it can't prove a swallowed decrease; ov0.5 is used instead to
-  // keep this step's target strictly below the top rung's clamp:
-  //  mcs4/ov0.5: rate=39 (both slots), denom=(1+0.5)/39=0.0384615,
-  //    kbps=650/0.0384615=16900.0 -> 16900.
-  //  mcs2/ov0.5: rate=19.5 (both slots), denom=(1+0.5)/19.5=0.0769231,
-  //    kbps=650/0.0769231=8450.0 -> 8500.
-  //  mcs0/ov1.0: both slots clamp to mcs0 (6.5), denom=(1+1.0)/6.5=0.30769,
-  //    kbps=650/0.30769=2112.5 -> 2100. (Unaffected by the ruling: mcs0
-  //    already clamped both slots to the floor under the old mcs-1 rule
-  //    too. No longer collides with the MAX_RANGE floor's 1400: that is
-  //    ov=2.0, not this RCF's literal 1.0 — the old uep_layer_overhead
-  //    clamp-to-2.0 translation that made them coincide is gone since
-  //    RC_VERSION 4.)
-  const Step down[] = {{4, 8, 16900}, {2, 8, 8500}, {0, 16, 2100}};
+  // Both slots ride the scored mcs, budget 0.65. mcs4/ov0.25
+  // clamps to 20000 like the top rung above it, so it can't prove a
+  // swallowed decrease; ov0.5 is used instead to keep this step's target
+  // strictly below the top rung's clamp: mcs4/ov0.5 -> 16000,
+  // mcs2/ov0.5 -> 7700, mcs0/ov1.0 -> 1800.
+  const Step down[] = {{4, 8, 16000}, {2, 8, 7700}, {0, 16, 1800}};
   uint64_t t = 3100;
   for (const Step& d : down) {
     auto w = make_rcf_wire(seq++,
@@ -1194,11 +1212,11 @@ TEST(bitrate_increase_still_gated) {
   agent.tick(0, RadioHealth{});
   const uint32_t vtx = ack_agent(agent, act);  // pending pair; the first RCF links
 
-  // Enter LINKED at mcs2/ov0.5 -> 8500 (forced entry call, stamp t=0; see
+  // Enter LINKED at mcs2/ov0.5 -> 7700 (forced entry call, stamp t=0; see
   // test 3/10b's blended-formula derivation for this mcs/ov combo).
   auto w0 = make_rcf_wire(1, encode_profile(PhyMode::HT, 2, 20), 8, vtx);
   agent.on_rc_frame(w0.data(), w0.size(), 0);
-  REQUIRE(act.bitrates.back() == 8500);
+  REQUIRE(act.bitrates.back() == 7700);
 
   // Promote to mcs4/ov0.5 (16900, see 10b's derivation) once the stamp
   // expired: call fires. (ov0.5, not the old ov0.25 -- that combo now
@@ -1206,7 +1224,7 @@ TEST(bitrate_increase_still_gated) {
   // couldn't show a genuine further increase.)
   auto w1 = make_rcf_wire(2, encode_profile(PhyMode::HT, 4, 20), 8, vtx);
   agent.on_rc_frame(w1.data(), w1.size(), 1100);
-  REQUIRE(act.bitrates.back() == 16900);
+  REQUIRE(act.bitrates.back() == 16000);
   size_t n = act.bitrates.size();
 
   // Further promote to mcs7 (20000) 100ms later: inside the throttle
@@ -1224,21 +1242,15 @@ TEST(bitrate_increase_still_gated) {
 // 10d. A promote must reach the encoder even when bitrate_max_kbps clamps
 // the new target to within 10% of the last applied value. Measured on the
 // bench: prod runs airtime_budget 0.60 / bitrate_max 10000.
-// Re-derived for the same-rate ruling (both slots ride the scored mcs,
-// ov literal per rung, budget 0.60):
-//   rung4 (mcs4/ov1.5 -- ov16=24, not the two-rate-era 16/1.0, which now
-//     computes unclamped to 11700 and can't demonstrate the trap): rate=39
-//     (both slots), denom=(1+1.5)/39=0.064103, kbps=600/0.064103=9360.0
-//     -> 9400.
-//   rung5 (mcs5/ov1.0 -- ov16=16, unchanged): rate=52 (both slots),
-//     denom=(1+1.0)/52=0.038462, kbps=600/0.038462=15600.0, clamps to
-//     10000.
-// |10000-9400| = 600 is inside the v1 `changed_enough` deadband (last/10 =
-// 940) the agent used to have, so the promote was swallowed and the
+// Both slots ride the scored mcs, ov literal per rung, budget 0.60:
+//   rung4 (mcs4/ov1.375, ov16=22): the air holds 9300.
+//   rung5 (mcs5/ov1.0, ov16=16): more than 10000, clamps to 10000.
+// |10000-9300| = 700 is inside the v1 `changed_enough` deadband (last/10 =
+// 930) the agent used to have, so the promote was swallowed and the
 // encoder stayed on the mcs4 bitrate forever while the link ran mcs5 -- a
 // permanent 6% undershoot at the rung the link sits on nearly all the
 // time. The deadband is a filter on an absolute target with no
-// accumulator, so the error can never grow into the band: 9400 is a fixed
+// accumulator, so the error can never grow into the band: 9300 is a fixed
 // point. Dedup of repeated identical RCFs is the 1s throttle's job (test
 // 10 and 10b's steady window pin that); this test pins that a genuinely
 // CHANGED target is never discarded for being too small a step.
@@ -1251,16 +1263,15 @@ TEST(promote_reaches_encoder_when_clamp_puts_target_inside_deadband) {
   agent.tick(0, RadioHealth{});
   const uint32_t vtx = ack_agent(agent, act);  // pending pair; the first RCF links
 
-  // Enter LINKED at rung 4: mcs4/ov1.5 -> 9360.0 -> 9400 (see the
-  // derivation above).
-  auto w0 = make_rcf_wire(1, encode_profile(PhyMode::HT, 4, 20), 24, vtx);
+  // Enter LINKED at rung 4: mcs4/ov1.375 -> 9300 (see above).
+  auto w0 = make_rcf_wire(1, encode_profile(PhyMode::HT, 4, 20), 22, vtx);
   agent.on_rc_frame(w0.data(), w0.size(), 0);
   REQUIRE(agent.state() == RcAgent::State::LINKED);
   REQUIRE(!act.bitrates.empty());
-  REQUIRE(act.bitrates.back() == 9400);
+  REQUIRE(act.bitrates.back() == 9300);
 
-  // Promote to rung 5 well after the 1s throttle window: mcs5/ov1.0 ->
-  // 15600.0, clamped to 10000. Only 600 above the last applied value.
+  // Promote to rung 5 well after the 1s throttle window: mcs5/ov1.0,
+  // clamped to 10000. Only 700 above the last applied value.
   auto w1 = make_rcf_wire(2, encode_profile(PhyMode::HT, 5, 20), 16, vtx);
   agent.on_rc_frame(w1.data(), w1.size(), 1100);
   CHECK(act.bitrates.back() == 10000);
@@ -1284,13 +1295,12 @@ TEST(congestion_shed_never_commands_below_bitrate_min) {
   MockActuator act;
   RcAgent agent(cfg, act);
 
-  // BOOT tick applies MAX_RANGE (both slots mcs0, ov=2.0) -> the blend
-  // collapses to the single-rate case: 1000*0.60*6.5/(1+2.0) = 1300, and
-  // returns before the guard runs. State stays RENDEZVOUS: no RCF ever
+  // BOOT tick applies MAX_RANGE (both slots mcs0, ov=2.0) -> 1100 at 60 %
+  // of the air, and returns before the guard runs. State stays RENDEZVOUS: no RCF ever
   // arrives, so run_bitrate_policy is never called again.
   agent.tick(0, RadioHealth{});
   REQUIRE(!act.bitrates.empty());
-  REQUIRE(act.bitrates.back() == 1300);
+  REQUIRE(act.bitrates.back() == 1100);
 
   uint64_t drops = 0;
   auto rise = [&](uint64_t at) {

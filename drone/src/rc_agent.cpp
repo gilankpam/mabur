@@ -482,9 +482,10 @@ void RcAgent::reapply_with_shed() {
 //    either way, so a steady-state RCF arriving shortly after a forced call
 //    is throttled normally.
 //
-// The target is a PURE FUNCTION OF THE OPERATING POINT — rung PHY rates
-// and the commanded overhead pair in, kbps out. Nothing measured enters
-// it, so a fixed op commands a fixed bitrate for as long as it is held.
+// The target is a PURE FUNCTION OF THE OPERATING POINT — rung PHY rates,
+// the commanded overhead pair and the frame rate in, kbps out. Nothing
+// measured enters it, so a fixed op commands a fixed bitrate for as long
+// as it is held.
 //
 // It used to be measurement-anchored: AirFeed published a live share_base
 // plus per-stream framing excess (emitted air bytes over frame bytes,
@@ -508,24 +509,15 @@ void RcAgent::reapply_with_shed() {
 // the measured median: 561 one-second windows of flight-0000 gave p50
 // 0.601, sd 0.044, and fixing it there costs -2.7%/+1.0% of target on the
 // worst overhead pair in that flight (1.0/0.5). On an EQUAL pair the term
-// cancels exactly, which is most rungs since the UEP flatten. The dropped
-// framing excess is not compensated here: airtime_budget is the operator's
-// lever if the resulting overshoot ever matters.
+// cancels exactly, which is most rungs since the UEP flatten. The framing
+// excess is back as a model, not a measurement (video_air_share in
+// air_rate.h): it is computed from the target itself, so it cannot dither.
 void RcAgent::run_bitrate_policy(uint64_t now_ms, bool force) {
   // Fixed base-layer byte share, replacing AirFeed's measured share_base.
   static constexpr double kShareBase = 0.60;
 
   last_policy_ms_ = now_ms;
   have_last_policy_ = true;
-  // DELIVERED rates (air_rate.h): nominal × the measured per-MCS,
-  // per-width air_clock.efficiency_20/_40, so airtime_budget is a fraction
-  // of what the link actually moves. Priced off nominal instead, budget 0.6
-  // sat at ~99 % of real mcs2 capacity and spiked
-  // (docs/findings/2026-09-17-bandwidth-sweep.md).
-  const double rate_b = delivered_mbps(applied_.ladder[0], cfg_.air_clock);
-  // The probe stream has its own slot and is deliberately NOT a term here
-  // — a probe costs zero encoder writes.
-  const double rate_e = delivered_mbps(applied_.ladder[1], cfg_.air_clock);
   // The commanded pair (RC_VERSION 5) IS the source — no single
   // ov to fan out to both terms.
   double ovb = applied_.fec_ov_base, ove = applied_.fec_ov_enh;
@@ -536,14 +528,23 @@ void RcAgent::run_bitrate_policy(uint64_t now_ms, bool force) {
   const int ob = ovr_ ? ovr_->ovr_base_pct.load(std::memory_order_relaxed) : -1;
   const int oe = ovr_ ? ovr_->ovr_enh_pct.load(std::memory_order_relaxed) : -1;
   if (ob >= 0 && oe >= 0) { ovb = ob / 100.0; ove = oe / 100.0; }
-  // Airtime: V * [f0*(1+ovb)/rate_b + (1-f0)*(1+ove)/rate_e] = budget.
-  // Two terms, not one, because BASE and ENH can carry different overhead
-  // — that part of the 2-stream shape stays; only the measured inputs are
-  // gone. (A probe's different MCS is deliberately NOT a term: see rate_e.)
-  const double denom = kShareBase * (1.0 + ovb) / rate_b +
-                       (1.0 - kShareBase) * (1.0 + ove) / rate_e;
+  // The highest bitrate whose video, as it is really sent, takes
+  // airtime_budget of the air at this rung and frame rate (air_rate.h):
+  // priced at the delivered rates (nominal x air_clock.efficiency), with
+  // the per-frame costs a plain bytes x (1 + overhead) misses. Those grow
+  // as frames shrink (low rungs, high frame rates), where the old formula
+  // overfilled the air. The probe is counted whether or not one is
+  // commanded, so its coming and going writes no bitrate. The frame rate
+  // is the one this call commands below, so a change of frame rate and its
+  // bitrate reach the encoder together.
   const double airtime_budget = knob_airtime_budget_milli_.load(std::memory_order_relaxed) / 1000.0;
-  double kbps = 1000.0 * airtime_budget / denom;
+  const int fps = low_power_active_ ? cfg_.low_power.fps
+                                    : knob_venc_fps_.load(std::memory_order_relaxed);
+  double kbps = bitrate_for_air_share(
+      airtime_budget, static_cast<double>(cfg_.encoder.bitrate_min_kbps),
+      static_cast<double>(knob_bitrate_max_kbps_.load(std::memory_order_relaxed)),
+      applied_.ladder[0], applied_.ladder[1], ovb, ove, fps > 0 ? fps : 60, kShareBase,
+      cfg_.air_clock);
   // NOTE the encoder has its own floor below this one: venc's apply_bitrate
   // rails at VENC_BITRATE_MIN_KBPS (1000), so a configured bitrate_min_kbps
   // under 1000 is silently re-clamped there and this policy's "structural
@@ -661,10 +662,18 @@ void RcAgent::run_congestion_guard(uint64_t now_ms, const RadioHealth& health) {
   have_last_tx_drops_ = true;
   last_tx_drops_ = health.tx_drops;
 
+  // Pressure is the queue half full, or holding twice air_clock.shed_ms of
+  // air at this rung, whichever comes first. Half the queue in packets is
+  // 17 ms of air at the top rung and a quarter second at the bottom one:
+  // there the time bound is what sheds before the backlog is latency.
   static constexpr size_t kTxqShedNum = 1, kTxqShedDen = 2;
+  const double full_pkt = kVideoSymbolSize + static_cast<double>(sw::kSwHeaderLen);
+  const double txq_air_ms =
+      static_cast<double>(health.txq_depth) * packet_air_s(applied_.ladder[0], full_pkt, cfg_.air_clock) * 1e3;
   const bool txq_pressure =
       health.txq_cap > 0 &&
-      health.txq_depth * kTxqShedDen >= health.txq_cap * kTxqShedNum;
+      (health.txq_depth * kTxqShedDen >= health.txq_cap * kTxqShedNum ||
+       (cfg_.air_clock.shed_ms > 0 && txq_air_ms >= 2.0 * cfg_.air_clock.shed_ms));
 
   bool changed = false;
   if (drops_rose || txq_pressure) {

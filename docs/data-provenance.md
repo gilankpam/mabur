@@ -1730,3 +1730,20 @@ Same date, the hop verdict (`scanlog 10`):
   included, over at least 100 packets, booked as the packets are settled.
   Before, it was sources only, 48 packets of the layer late, with no
   minimum sample: low rungs read higher and later than now.
+
+Same date, the drone's bitrate formula and queue shed:
+
+- **`encoder.airtime_budget` changes meaning.** It was a factor on
+  bytes × (1 + overhead) over the delivered rate; it is the share of the
+  air the video takes with its packet headers, per-packet cost, repair
+  rounding and probe (`docs/airtime-model.md` §1). The default moves from
+  0.65 to 0.70. A drone file that sets the key keeps its number and gets
+  the new meaning: 0.70 now commands about what 0.65 did at MCS 3-5.
+- **`enc.cmd_kbps` per rung differs across this date.** At 60 fps and
+  overheads 0.5 / 0.25, 20 MHz: MCS 5 about +2 %, MCS 2 −3 %, MCS 1 −6 %,
+  MCS 0 −12 %; lower still at 90 and 120 fps, where the old formula did
+  not read the frame rate at all. Air and latency numbers at low rungs are
+  not comparable across the break.
+- **`drone.congestion_shed` at low rungs.** The shed also fires when the
+  queue holds 50 ms of air, not only at half the queue in packets: below
+  about 29 Mb/s delivered it fires earlier than in older recordings.

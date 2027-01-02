@@ -74,7 +74,9 @@ struct FecCfg {
 struct EncoderCfg {
   int bitrate_min_kbps = 1000;
   int bitrate_max_kbps = 24000;
-  double airtime_budget = 0.65;
+  // Share of the air the video takes, with its repairs, packet overhead
+  // and probe (air_rate.h).
+  double airtime_budget = 0.70;
 
   bool operator==(const EncoderCfg&) const = default;
 };
@@ -180,7 +182,7 @@ struct AirClockCfg {
   // mcs0-3 under ampdu.min_mcs_20 4, agg6 above). 40 MHz:
   // docs/findings/2026-09-23-bw40-sweep.md (agg6, flat 0.74-0.77, no
   // rung-0 exception). Priced into BOTH run_bitrate_policy
-  // (encoder.airtime_budget is a fraction of this, not of nominal) and the
+  // (encoder.airtime_budget is a share of the air at these rates) and the
   // air clock. All ones = nominal.
   std::array<double, 8> efficiency_20 = {0.93, 0.88, 0.84, 0.80, 0.76, 0.76, 0.78, 0.76};
   std::array<double, 8> efficiency_40 = {0.77, 0.75, 0.75, 0.75, 0.74, 0.77, 0.76, 0.75};

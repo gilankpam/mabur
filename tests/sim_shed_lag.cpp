@@ -246,12 +246,12 @@ TEST(shed_lag_replay_and_model) {
   // bitrate_max_kbps, so their rung changes rightly send nothing; from the
   // first shed below the clamp on, every MCS change must carry its call.
   const int kMax = make_cfg().encoder.bitrate_max_kbps;
-  uint64_t t_1400 = 0, t_first_shed = 0;
+  uint64_t t_floor = 0, t_first_shed = 0;
   int prev_kbps = kMax;
   bool all_decreases = true;
   for (const auto& b : act.bitrates) {
     if (b.t < 598900 || b.t > 600300) continue;
-    if (b.kbps == 1400 && !t_1400) t_1400 = b.t;
+    if (b.kbps == 1200 && !t_floor) t_floor = b.t;
     if (b.kbps < kMax && !t_first_shed) t_first_shed = b.t;
     if (b.kbps >= prev_kbps) all_decreases = false;
     prev_kbps = b.kbps;
@@ -266,11 +266,11 @@ TEST(shed_lag_replay_and_model) {
       if (b.t >= m.t && b.t <= m.t + 150) hit = true;
     if (hit) ++covered; else every_change_carries_a_call = false;
   }
-  REQUIRE(t_1400 != 0);
-  std::printf("\nfloor shed (1400) landed at t=%.2fs: %+.0fms after cascade "
+  REQUIRE(t_floor != 0);
+  std::printf("\nfloor shed (1200) landed at t=%.2fs: %+.0fms after cascade "
               "start, %+.0fms after rung-0 commit\n",
-              t_1400 / 1000.0, t_1400 - 598931.0, t_1400 - 600107.0);
-  CHECK(t_1400 - 600107 <= 150);   // floor shed rides the rung-0 RCF
+              t_floor / 1000.0, t_floor - 598931.0, t_floor - 600107.0);
+  CHECK(t_floor - 600107 <= 150);   // floor shed rides the rung-0 RCF
   CHECK(all_decreases);                 // each call is a strict shed
   CHECK(every_change_carries_a_call);   // no shed swallowed below the clamp
   CHECK(covered >= 2);                  // an intermediate shed, not just the floor

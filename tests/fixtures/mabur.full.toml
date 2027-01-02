@@ -29,7 +29,7 @@ feed_batch        = 1     # blocks handed to the radio together (1 = send each a
 [encoder]
 bitrate_min_kbps   = 1000
 bitrate_max_kbps   = 24000
-airtime_budget     = 0.65  # share of the link's real capacity the video may use
+airtime_budget     = 0.7   # share of the air the video takes, with its repairs, packet overhead and probe
 
 [venc]
 sensor_bin = "/etc/sensors/imx415_greg_fpvXIX_colortrans.bin"  # camera sensor tuning file
