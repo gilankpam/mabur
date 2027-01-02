@@ -264,8 +264,8 @@ arrival and stamped on the AU's bodies (the header's `air_ms`, carried into
 the enh AU is dropped in `FramePipeline` before a frame id exists. That
 leaves no id gap, and base AUs are never dropped. A dropped AU never goes
 on air, so no probe trails it.
-- **Defaults.** `shed_ms` 0 (the code default) is observe-only. The bundle
-  ships **`shed_ms = 25`**, so the gate is armed in production.
+- **Defaults.** `shed_ms` is **25**, so the gate is armed. 0 is
+  observe-only.
 - **Budget pairing.** The gate is calibrated together with
   `encoder.airtime_budget`. With the budget too high, the model runs near
   100 % utilisation and the gate turns into a steady-state enh throttle.
@@ -612,9 +612,9 @@ and nothing at HEAD attempts it.
 ### Low-power (disarmed) mode
 
 While the FC reports DISARMED, `RcAgent` runs the encoder at
-`low_power.bitrate_kbps` / `low_power.fps`. The bundle ships the mode
-**off** (`low_power.enable = false`) with 1 Mb/s and 30 fps ready for when
-it is turned on; the code defaults are 1000 kbps and 15 fps. An ARMED
+`low_power.bitrate_kbps` / `low_power.fps`. The mode is **off** by default
+(`low_power.enable = false`), with 1 Mb/s and 30 fps ready for when it is
+turned on. An ARMED
 report returns full power.
 
 `low_power.enable` (`LOWPWR_ENABLE`) is a live knob: a MAVLink set

@@ -63,7 +63,7 @@ GS → drone (the uplink: a low duty cycle, but every send is a blast):
 
 | what | cadence | path |
 |---|---|---|
-| RCF (rate-control feedback) | every `link.feedback_ms`: code default 100, bundle 50 | slotted (§3.2); about 180 µs on air incl. preamble |
+| RCF (rate-control feedback) | every `link.feedback_ms` (50) | slotted (§3.2); about 180 µs on air incl. preamble |
 | DISC keepalive | `beacon_keepalive_ms` 1000 | slotted like any RCF |
 | T_NACK (base selective repeat) | at most one per poll, when `link.nack.enable` (bundle: on) | **not slotted**: `send_control_frame` directly, mid-burst (`docs/fec-nack.md` "Packing and send") |
 | T_MAV (MAVLink tunnel, tagged) | on demand | slotted like RCF |
@@ -187,8 +187,7 @@ resulting uplink loss:
 1. **The GS slotter (3.2).** Sends land in the drone's gaps.
 2. **Carrier sense on both ends.** Neither end keys up into the other's
    PPDU. With `radio.cca = false` only the GS still defers.
-3. **Failsafe timing.** After `link.failsafe_ms` with no RCF (code default
-   1000, bundle 3000), the drone drops to the max-range op. After
+3. **Failsafe timing.** After `link.failsafe_ms` (3000) with no RCF, the drone drops to the max-range op. After
    `link.rendezvous_ms` (30000) it re-rendezvouses. These are the only
    drone-side reactions to not hearing the GS.
 

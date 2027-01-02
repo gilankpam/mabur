@@ -294,7 +294,7 @@ The rules:
 - **A channel change is always an RCF hop order.** The GS links wherever
   the drone is found, then relocates it with a hop order. The GS side is in
   [`docs/channel-select.md`](https://github.com/gilankpam/mabur-ground/blob/master/docs/channel-select.md).
-- **Loss on the drone.** No verified RCF for `link.failsafe_ms` (1000)
+- **Loss on the drone.** No verified RCF for `link.failsafe_ms` (3000)
   puts it in FAILSAFE and clears both sessions. Its next keep-alive DISC
   re-pairs it with a fresh `vtx_nonce`.
 - **Loss on the GS.** No video for `link_lost_ms` (1000) drops SESSION

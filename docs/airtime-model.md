@@ -218,8 +218,7 @@ their variance into jitter. Knobs, in order of proven usefulness:
   keyframe per transition, refined by the following P frames. Bench
   records: `docs/findings/2026-09-06-iqp-cap.md`,
   `docs/findings/2026-08-29-airtime-model-history.md`.
-- **`venc.superframe_p_pct`** (config, 0=off — the code default; bundle
-  **200**; also volatile via `:8301 POST /venc/set?superframe_p_pct=N`,
+- **`venc.superframe_p_pct`** (config, default **200**, 0=off; also volatile via `:8301 POST /venc/set?superframe_p_pct=N`,
   100..1000) programs `MI_VENC_SetSuperFrameCfg` REENCODE with a
   **P-frame** bit threshold of N % of the rung's per-frame budget
   (kbps×1024/(fps×8)), re-derived on every bitrate write; I stays
