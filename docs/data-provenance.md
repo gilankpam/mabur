@@ -392,6 +392,8 @@ the shipped bundle).
 - **2026-10-04** — `hop.enable` (pin is static, section below).
 - **2026-12-29** — `link.streams[].salvaged`, `link.streams[].salvage_only`
   (nothing is taken out of a damaged packet any more, section below).
+- **2027-01-02** — `link.ctl.counters.demotes_fade` (the ladder no longer
+  steps on an RSSI + SNR drop, section below).
 
 ## 2026-08-04 — SNR scale break: `classes.*.snr` is dB, was half-dB
 
@@ -1656,3 +1658,21 @@ repairs cover only that frame. What changed for a recording or a comparison:
 - **Drone log.** The repair-cost line `maburd fec_worker sid=N: …` is
   `maburd fec sid=N: frame_end=… frame_end_us/rep=…`.
 - Recordings from the two sides of the change are not pooled.
+
+## 2027-01-02 — settings trimmed after the per-frame FEC change
+
+Settings that did nothing, or were known weak, are removed. No wire change.
+
+- **Drone config.** `fec.base_overhead` (the start overhead is 0.5),
+  `air_clock.body_us`, `encoder.roi_threshold_kbps`, `encoder.roi_qp_low`
+  and `encoder.roi_qp_normal` are removed. The drone no longer changes the
+  ROI QP with the bitrate.
+- **GS config.** `video.enh_skip_ms` and `link.fade.predict`, `rssi_db`,
+  `snr_db`, `trigger_ms`, `min_rung` are removed; a file that carries them
+  still starts.
+- **No `fade` demotes.** The ladder no longer steps down on an RSSI + SNR
+  drop: a `ctl.log` from here on has no `fade` reason, and every demote is
+  measured loss. Compare demote counts across this date with that in mind.
+- **Removed sideport key:** `link.ctl.counters.demotes_fade`.
+  `link.ctl.fade.drssi` / `dsnr` stay as labels.
+- **`events.log`.** The header is `eventlog 3`, without `enh_skip_ms`.

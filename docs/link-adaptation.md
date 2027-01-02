@@ -2,7 +2,7 @@
 
 How maburgs decides the operating point and how maburd acts on it. Covers
 the measured-loss ladder, the probe-stream promote gate, transition
-attribution, the fade regime and its predictive RF trigger, the drone-side
+attribution, the fade regime, the drone-side
 sheds, the RCF drain, and RcAgent's encoder verbs.
 
 Before comparing two recordings from different dates, read
@@ -304,7 +304,7 @@ Flight record and the budget/efficiency fit:
 
 The residual demotes ignore `min_between_changes_ms`. During probation, a
 util excess demotes at once (reason `probation`). A residual or util
-demote from a rung on probation books a penalty; a fade demote does not. A sample with `sample_valid = false` decides
+demote from a rung on probation books a penalty. A sample with `sample_valid = false` decides
 nothing and does not count as feedback; `feedback_timeout_ms` covers that
 case.
 
@@ -327,17 +327,16 @@ case.
   (default 300) has passed since the last transition. Enh silence (a shed,
   the air gate) is therefore no information, not loss.
 
-**Loss rules.** Four settings, all on by default, act on a lost frame when it
+**Loss rules.** Three settings, all on by default, act on a lost frame when it
 is known to be lost instead of when a timer or a counter window says so. Loss
 comes from the send order (`docs/fec-nack.md` "when a packet is lost"). A
-receiver with a relay card runs with all four off.
+receiver with a relay card runs with all three off.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `link.exact_loss` | `true` | A dead frame is the ladder's loss. A dead base frame puts at least 0.001 into the s1 residual and a dead enhance frame counts for `enh_lost_demote`, each at the next ladder step. Only a frame heard at the MCS now commanded counts: one sent at another rate left before the last change took effect. Also drives the re-send request and the enhance skip. |
-| `link.enh_lost_demote` | `true` | A lost enhance frame puts at least 0.001 into the s3 residual, so the ladder steps down (cause 4 above) without waiting for its packets to pass the decoder's horizon. Without `link.exact_loss` it needs `video.enh_skip_ms` ≥ 1. |
+| `link.exact_loss` | `true` | A dead frame is the ladder's loss. A dead base frame puts at least 0.001 into the s1 residual and a dead enhance frame counts for `enh_lost_demote`, each at the next ladder step. Only a frame heard at the MCS now commanded counts: one sent at another rate left before the last change took effect. Also drives the re-send request and the enhance skip: an enhance frame that is dead, or proven missing, is given up at once and the rest of its group with it, so the next base frame is not held behind it. |
+| `link.enh_lost_demote` | `true` | A lost enhance frame puts at least 0.001 into the s3 residual, so the ladder steps down (cause 4 above) without waiting for its packets to pass the decoder's horizon. Without `link.exact_loss` the frame is lost at its gap timeout. |
 | `link.decide_on_loss` | `true` | The ladder step for a newly lost frame runs at once, at most one per 10 ms, instead of at the next `link.feedback_ms`. Once per loss. The command still waits for its slot. |
-| `video.enh_skip_ms` | `8` | Gives up an enhance frame that cannot complete, and the rest of its group with it, so the next base frame is not held behind it. With `link.exact_loss` the frame goes when it is dead, and any value from 0 up means the same. Without it, this many ms after a later frame started to arrive; 0 is off. |
 
 **Transition attribution.** Every loss counter is split into current-rung
 and pre-transition (stale) parts by a per-stream watermark in
@@ -403,15 +402,13 @@ History of the blanks and of attribution:
 - `docs/findings/2026-09-05-probe-stream-flight.md` §9
 - `docs/findings/2026-10-06-util-window-clear.md`
 
-## Fade regime and predictive trigger
+## Fade regime
 
-Two independent pieces, both in `[link.fade]` (optional; code defaults
-apply when the table is absent).
+`[link.fade]` (optional; code defaults apply when the table is absent).
 
-**Regime and cascade.** Every loss-driven demote opens a fade regime for
-`link.fade.hold_ms` (2500). Loss-driven means residual, s3 residual, util,
-s3 util, or a fade demote itself; probation, starved and timeout do not
-count.
+Every loss-driven demote opens a fade regime for `link.fade.hold_ms`
+(2500). Loss-driven means residual, s3 residual, util or s3 util;
+probation, starved and timeout do not count.
 - The regime is always armed, so the exported state stays truthful.
 - `link.fade.cascade` (default true) gates only its effect: while the
   regime is open, both util confirm windows drop from `link.confirm_ms`
@@ -422,76 +419,37 @@ count.
 - Sideport `link.ctl.fade.active` is the RAW regime state, not gated on
   `cascade`.
 
-**Predictive trigger.** With `link.fade.predict` on (default true), the
-trigger demotes one rung with reason `fade` when both deltas are over
-their thresholds and stay there for `trigger_ms` (300):
-- the RSSI delta reaches `rssi_db` (code default 8.0), and
-- the SNR delta reaches `snr_db` (code default 4.0).
-
-It also respects `min_between_changes_ms`.
-
-**The thresholds are code defaults; the bundle ships `rssi_db = 14.0`,
-`snr_db = 6.0`.**
-
-The deltas are slow − fast of a dual-timescale EWMA in
-[`gs/src/ladder_controller.h`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/ladder_controller.h) `FadeEwma`. These are structural constants,
-not config:
-- fast tau 300 ms;
-- slow tau 2 s rising, 20 s falling.
-
-So a multi-second fade cannot drag its own baseline down.
-
-The thresholds act on a high-pass response, so they are not trip points:
-- **Step response.** A step of depth D gives
-  `delta = D·(e^−t/20000 − e^−t/300)`, peaking at 0.92·D at 1.28 s. The
-  smallest step that fires is about 1.08× the threshold: 8 dB trips on
-  about 8.7 dB.
-- **Fading, not faded.** A fade that stops descending falls back under
-  threshold as the baseline catches up.
-- **Ramps.** On a steady ramp the response is slope-driven, about 19.7 dB
-  of delta per dB/s. A ramp below about 0.45 dB/s never reaches an 8 dB
-  threshold.
-- **Reaction time.** The delta needs about 0.8–1.3 s to peak, so the
-  fast tau, not `trigger_ms`, sets the reaction time.
-
-Do not retune these without bench data.
-
-Three properties to know before reading a recording:
-1. **Latched.** There is exactly one predictive demote per fade EVENT. The
-   latch releases only on an *observed* recovery, a tick where both deltas
-   are measurably back under threshold. A NaN window does not release it.
-   Further steps during a continuing fade are the cascade's job.
-   `link.ctl.counters.demotes_fade` counts fade events, not rungs lost.
-2. **`min_rung` is not a floor.** `link.fade.min_rung` (default 2) is the
-   lowest rung the trigger fires FROM. The effective floor is
-   `min_rung − 1`.
-3. **Not rung evidence.** Fade demotes are RF evidence, not evidence about
-   the rung. They never book a probation failure or a penalty, and never
-   count in the RungStore's `exits_bad`.
+The ladder steps on measured loss only. Nothing demotes on an RSSI or SNR
+drop.
 
 **RF labels.** `rf_snr_db`, `rf_evm_db` and `rf_rssi_dbm` come from ONE
 card, as a coherent snapshot. That card's per-card pooled sid0+sid1 track
 supplies all three. The card is chosen by `select_label_card()`
 ([`gs/src/rf_labels.h`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/rf_labels.h), [`tests/test_rf_labels.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/tests/test_rf_labels.cpp)): the SNR argmax over
 cards whose pooled frame count advanced in the current feedback window.
-With no fresh card, all three read NaN (`nan` in the ctl log), which is
-inert for the trigger.
+With no fresh card, all three read NaN (`nan` in the ctl log).
 
-**Card-hop false fades.** The argmax does not stick. A front-end that
-wedges for about 1 s hands the labels to a weaker sibling. RSSI then steps
-by the card gap, and nothing re-baselines on a hop. If a `fade` demote has
-no fade behind it, correlate the ctl log's `drssi`/`dsnr` step against
-per-card `classes.*` in the sideport:
-- a hop moves them by the card gap in one window;
-- a real fade moves them along the transfer function above.
+**Drop labels.** `drssi` and `dsnr` say how far RSSI and SNR sit under
+their own slow baseline: slow − fast of a dual-timescale EWMA
+([`gs/src/ladder_controller.h`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/ladder_controller.h) `FadeEwma`; fast tau 300 ms, slow tau 2 s
+rising and 20 s falling, so a multi-second fade cannot drag its own
+baseline down). They are logged, and nothing decides on them.
+- A step of depth D reads `D·(e^−t/20000 − e^−t/300)`, peaking at 0.92·D
+  at 1.28 s.
+- The label card does not stick: a front-end that wedges for about 1 s
+  hands the labels to a weaker sibling, and both deltas step by the card
+  gap in one window. Correlate against per-card `classes.*` in the
+  sideport before reading a step as a fade.
 
 Observability:
-- Sideport `link.ctl.fade` = {active, drssi, dsnr}, plus
-  `counters.demotes_fade`. drssi and dsnr are `null` when NaN.
+- Sideport `link.ctl.fade` = {active, drssi, dsnr}. drssi and dsnr are
+  `null` when NaN.
 - Ctl-log S line `drssi dsnr`.
 - `flightreport.py`'s episode analyzer (`find_episodes()`,
-  `print_episode_report()`) gives first-demote reason per episode, fade
-  lead times, false fades, and the attribution-miss canary.
+  `print_episode_report()`) gives first-demote reason per episode and the
+  attribution-miss canary. Recordings made while the ladder still had an
+  RSSI + SNR trigger carry demotes with reason `fade`; it reports their
+  lead times and false fades.
 
 ## Drone RCF drain
 
