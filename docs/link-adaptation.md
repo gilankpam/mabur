@@ -308,7 +308,24 @@ demote from a rung on probation books a penalty. A sample with `sample_valid = f
 nothing and does not count as feedback; `feedback_timeout_ms` covers that
 case.
 
-**Inputs.**
+**Inputs.** With `link.exact_loss` (the default) every loss number below
+comes from the loss record
+([`gs/src/frame_ledger.h`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/frame_ledger.h),
+`docs/fec-nack.md` "when a packet is lost"), booked when the send order
+settles a packet, which is within a millisecond of the next packet heard at
+any rung and frame rate:
+- **Residual** is the undelivered sources of dead frames over the sources of
+  settled frames: base only for s1, enh for s3. A frame no card heard any
+  packet of is dead too, with all its sources lost. A re-send does not take
+  the loss back.
+- **Util** is pre-FEC packet loss: every settled packet of the layer,
+  repairs included, and the ones no card delivered.
+- **Current rung only.** A frame heard at another MCS than the one now
+  commanded was sent before the last change took effect; its packets and
+  sources are left out of the four decision windows.
+
+Without `link.exact_loss`, or with a relay card, the numbers come from the
+decoder's own counters, which wait for a packet count:
 - **Residual inputs** are post-FEC abandonment (`syms_abandoned`, via
   [`gs/src/ladder_residual.cpp`](https://github.com/gilankpam/mabur-ground/blob/master/gs/src/ladder_residual.cpp)): base only for s1, enh for s3. A symbol
   filled by a NACK retransmit still counts as abandoned, so the ladder sees
@@ -321,25 +338,28 @@ case.
   `s3_loss_cur`). Arrival booking keeps the denominator independent of
   decoder progress after a re-key, so a post-promote window cannot read a
   near-empty bucket as 100 % loss.
+
+
+Either way:
 - **s3 liveness.** s3 is live only with at least 13 expected enh packets
   (not a setting) in the
   window, and only after `s3_settle_ms`
   (default 300) has passed since the last transition. Enh silence (a shed,
   the air gate) is therefore no information, not loss.
 
-**Loss rules.** Three settings, all on by default, act on a lost frame when it
+**Loss rules.** Two settings, both on by default, act on a lost frame when it
 is known to be lost instead of when a timer or a counter window says so. Loss
 comes from the send order (`docs/fec-nack.md` "when a packet is lost"). A
-receiver with a relay card runs with all three off.
+receiver with a relay card runs with both off.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `link.exact_loss` | `true` | A dead frame is the ladder's loss. A dead base frame puts at least 0.001 into the s1 residual and a dead enhance frame counts for `enh_lost_demote`, each at the next ladder step. Only a frame heard at the MCS now commanded counts: one sent at another rate left before the last change took effect. Also drives the re-send request and the enhance skip: an enhance frame that is dead, or proven missing, is given up at once and the rest of its group with it, so the next base frame is not held behind it. |
-| `link.enh_lost_demote` | `true` | A lost enhance frame puts at least 0.001 into the s3 residual, so the ladder steps down (cause 4 above) without waiting for its packets to pass the decoder's horizon. Without `link.exact_loss` the frame is lost at its gap timeout. |
-| `link.decide_on_loss` | `true` | The ladder step for a newly lost frame runs at once, at most one per 10 ms, instead of at the next `link.feedback_ms`. Once per loss. The command still waits for its slot. |
+| `link.exact_loss` | `true` | The loss record is the receiver's one loss source. The ladder's windows read it (Inputs above). A dead base frame puts at least 0.001 into the s1 residual and a dead enhance frame counts for `enh_lost_demote`; only a frame heard at the MCS now commanded counts. The ladder step for a newly lost frame runs at once, at most one per 10 ms, instead of at the next `link.feedback_ms`, once per loss; the command still waits for its slot. The re-send request lists what the record's dead base frames are short of. An enhance frame that is dead, or proven missing, is given up at once and the rest of its group with it; a base frame too when `link.nack` is off. A frame that can still heal is kept while video keeps arriving. The decoder keeps a frame's packets for as long as the frame is on the record (64 frames). |
+| `link.enh_lost_demote` | `true` | A lost enhance frame puts at least 0.001 into the s3 residual, so the ladder steps down (cause 4 above) at once. Without `link.exact_loss` the frame is lost at its gap timeout. |
 
 **Transition attribution.** Every loss counter is split into current-rung
-and pre-transition (stale) parts by a per-stream watermark in
+and pre-transition (stale) parts: with `link.exact_loss` by the MCS each
+frame was heard at, otherwise by a per-stream watermark in
 symbol-sequence space. The RX PHY rate is the generation boundary, and the
 mark is set by `UepDecoder::mark_transition`. All four demote inputs read
 the current-only side, so a rung change's own FEC debris cannot fire a

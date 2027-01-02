@@ -89,6 +89,8 @@ class UepDecoder {
   // fec-nack: per-layer erasure view (SwDecoder).
   std::vector<uint32_t> missing_sources(int sid, uint32_t lookback) const;
   SwDecoder::SourceState source_state(int sid, uint32_t wire_seq) const;
+  // Layer sid's state floor (SwDecoder::hold_floor).
+  void hold_floor(int sid, uint32_t wire_seq);
 
   // Drops per-layer decode state — call on a session change, where the peer's
   // seqs restart from an unrelated value.

@@ -145,6 +145,11 @@ std::vector<uint32_t> UepDecoder::missing_sources(int sid, uint32_t lookback) co
   return layers_[static_cast<size_t>(sid)].sw.missing_sources(lookback);
 }
 
+void UepDecoder::hold_floor(int sid, uint32_t wire_seq) {
+  if (sid < 0 || sid >= 2) return;
+  layers_[static_cast<size_t>(sid)].sw.hold_floor(wire_seq);
+}
+
 SwDecoder::SourceState UepDecoder::source_state(int sid, uint32_t wire_seq) const {
   if (sid < 0 || sid >= 2) return SwDecoder::SourceState::kUnknown;
   return layers_[static_cast<size_t>(sid)].sw.source_state(wire_seq);

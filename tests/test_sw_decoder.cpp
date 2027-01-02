@@ -879,6 +879,39 @@ TEST(retx_symbol_fills_hole_without_touching_arrival) {
   CHECK(d.syms_retx_arrived() == 1);
 }
 
+TEST(a_held_floor_keeps_a_wanted_symbol_past_the_horizon) {
+  SwConfig cfg{64, 8, 0.0};
+  auto envs = sources_only(cfg, 400, 500);
+  REQUIRE(envs.size() == 400);
+  // Horizon 128: a hole 300 seqs back is gone, and a re-send of it is refused.
+  SwDecoder plain(cfg, 128);
+  // The owner still wants seq 503: the hole stays, and the re-send fills it.
+  SwDecoder held(cfg, 128);
+  for (size_t i = 0; i < envs.size(); ++i) {
+    if (i == 3) continue;
+    plain.add_symbol(envs[i].data(), envs[i].size(), 1000);
+    held.hold_floor(500);
+    held.add_symbol(envs[i].data(), envs[i].size(), 1000);
+  }
+  CHECK(plain.source_state(503) == SwDecoder::SourceState::kBelowFloor);
+  CHECK(plain.syms_abandoned() == 1);
+  CHECK(held.source_state(503) == SwDecoder::SourceState::kUnknown);
+  CHECK(held.syms_abandoned() == 0);
+  auto out = held.add_symbol(envs[3].data(), envs[3].size(), 1010, SwBoundary::kNone, /*retx=*/true);
+  CHECK(out.size() == 1);
+  CHECK(held.source_state(503) == SwDecoder::SourceState::kRetx);
+  // The owner lets go: the floor follows and the state below it is dropped.
+  SwDecoder let(cfg, 128);
+  for (size_t i = 0; i < envs.size(); ++i) {
+    if (i == 3) continue;
+    let.hold_floor(static_cast<uint32_t>(500 + (i > 200 ? 100 : 0)));
+    let.add_symbol(envs[i].data(), envs[i].size(), 1000);
+  }
+  CHECK(let.source_state(503) == SwDecoder::SourceState::kBelowFloor);
+  CHECK(let.syms_abandoned() == 1);
+  CHECK(let.source_state(650) == SwDecoder::SourceState::kDirect);
+}
+
 TEST(retx_duplicate_of_known_symbol_counts_nothing) {
   SwConfig cfg{64, 8, 0.0};
   auto envs = sources_only(cfg, 4, 100);

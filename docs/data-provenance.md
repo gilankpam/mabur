@@ -1676,3 +1676,29 @@ Settings that did nothing, or were known weak, are removed. No wire change.
 - **Removed sideport key:** `link.ctl.counters.demotes_fade`.
   `link.ctl.fade.drssi` / `dsnr` stay as labels.
 - **`events.log`.** The header is `eventlog 3`, without `enh_skip_ms`.
+
+## 2027-01-02 — one loss source on the GS
+
+With `link.exact_loss` (the default, off with a relay card) the GS reads
+every loss number from the send-order loss record. No wire change.
+
+- **Pre-FEC loss** (`link.pre_fec_loss`, `link.ctl.pre_fec_loss`, the `S`
+  line's util and s3 columns in `ctl.log`) counts every settled packet,
+  repairs included, and is booked within a millisecond of the next packet
+  heard. Before, it counted sources only, 48 packets of the layer later.
+- **Residual loss** (`link.residual_loss`, `link.attrib.residual_cur`,
+  `link.layer_delivery_pct`, the `S` line's `resid` columns) is the
+  undelivered sources of dead frames, booked when the frame is settled, and
+  counts a frame no card heard. Before, it was booked 128 packets of the
+  layer later and a frame nobody heard was only counted by the decoder.
+- **Re-send requests** name packets anywhere in a dead frame; before, only
+  within the newest 64 packets of the layer, so a large frame's early
+  packets were never asked for.
+- **`streams[*].abandoned`, `fec.log` rows** are still the decoder's: they
+  now land when the frame leaves the loss record (64 frames later), not 128
+  packets later. The op stamped on a `fec.log` row is the op at that time.
+- **GS config.** `link.decide_on_loss` is removed (a file that carries it
+  still starts): a newly lost frame is decided on at once whenever
+  `link.exact_loss` is on.
+- **`events.log`.** The header is `eventlog 4`, without `decide_on_loss`.
+- Compare step-down timing and counts across this date with that in mind.
